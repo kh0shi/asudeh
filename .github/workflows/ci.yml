@@ -103,7 +103,8 @@ jobs:
 
       - name: حجم APK زیر ۱۰ مگابایت
         run: |
-          apk=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
+          ./gradlew --no-daemon :app:assembleRelease
+          apk=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
           size=$(stat -c%s "$apk")
           echo "حجم APK: $((size / 1024 / 1024)) مگابایت"
           if [ "$size" -gt 10485760 ]; then
