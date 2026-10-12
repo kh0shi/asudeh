@@ -15,8 +15,15 @@ enum class AppLanguage { SYSTEM, FA, EN }
 /** تقویم تاریخ‌ها؛ [AUTO] یعنی شمسی در رابط فارسی و میلادی در انگلیسی. */
 enum class DateStyle { AUTO, JALALI, GREGORIAN }
 
+/**
+ * آنچه اعلان پیامک نشان می‌دهد (ROADMAP E4): نام و متن، فقط نام، یا هیچ‌کدام.
+ * روی صفحهٔ قفل رمز و بانک همیشه پنهان‌اند (D39).
+ */
+enum class NotificationContent { FULL, NAME_ONLY, NONE }
+
 /** تم رابط (D49، D52). */
-enum class ThemeMode { SYSTEM, LIGHT, DARK }
+/** `BLACK` همان تیره است با پس‌زمینهٔ سیاه کامل، برای صفحه‌های AMOLED (ROADMAP E8). */
+enum class ThemeMode { SYSTEM, LIGHT, DARK, BLACK }
 
 /**
  * تنظیمات کاربر (D52). در انتقال گوشی‌به‌گوشی و در پشتیبان فایل (D57) منتقل
@@ -75,12 +82,60 @@ class AsudehSettings(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_MESSAGE_CLOCK, value).apply()
 
     /**
+     * «پیشرفته»: چند ثانیه صبر پیش از ارسال پیامک متنی، با «لغو» (ROADMAP D8).
+     * صفر یعنی خاموش، که پیش‌فرض است.
+     */
+    var sendDelaySeconds: Int
+        get() = prefs.getInt(KEY_SEND_DELAY, 0).coerceIn(0, SEND_DELAY_MAX)
+        set(value) = prefs.edit().putInt(KEY_SEND_DELAY, value.coerceIn(0, SEND_DELAY_MAX)).apply()
+
+    var notificationContent: NotificationContent
+        get() = enumOr(prefs.getString(KEY_NOTIFICATION_CONTENT, null), NotificationContent.FULL)
+        set(value) = prefs.edit().putString(KEY_NOTIFICATION_CONTENT, value.name).apply()
+
+    /** «پیشرفته»: کلید Enter صفحه‌کلید پیامک را می‌فرستد، نه خط تازه (ROADMAP D8). */
+    var sendWithEnter: Boolean
+        get() = prefs.getBoolean(KEY_SEND_WITH_ENTER, false)
+        set(value) = prefs.edit().putBoolean(KEY_SEND_WITH_ENTER, value).apply()
+
+    /** چگالی فهرست گفتگوها (ROADMAP E8): ردیف‌های فشرده‌تر، بی آنکه متنی کوچک شود. */
+    var compactList: Boolean
+        get() = prefs.getBoolean(KEY_COMPACT_LIST, false)
+        set(value) = prefs.edit().putBoolean(KEY_COMPACT_LIST, value).apply()
+
+    /** رنگ سراسری حباب پیامک‌های فرستاده، شمارهٔ پالت ثابت؛ منفی یعنی رنگ پوسته (ROADMAP E8). */
+    var bubbleColor: Int
+        get() = prefs.getInt(KEY_BUBBLE_COLOR, -1).coerceAtLeast(-1)
+        set(value) = prefs.edit().putInt(KEY_BUBBLE_COLOR, value.coerceAtLeast(-1)).apply()
+
+    /** پیش‌نمایش یک‌خطی به‌جای دوخطی در فهرست گفتگوها (ROADMAP E8). */
+    var oneLinePreview: Boolean
+        get() = prefs.getBoolean(KEY_ONE_LINE_PREVIEW, false)
+        set(value) = prefs.edit().putBoolean(KEY_ONE_LINE_PREVIEW, value).apply()
+
+    /**
+     * ضریب اندازهٔ متن گفتگو، روی اندازهٔ فونت خود گوشی (ROADMAP D7). فقط فهرست
+     * پیامک‌های گفتگو را بزرگ یا کوچک می‌کند، نه بقیهٔ رابط را.
+     */
+    var conversationTextScale: Float
+        get() = prefs.getFloat(KEY_TEXT_SCALE, 1f).coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX)
+        set(value) = prefs.edit().putFloat(KEY_TEXT_SCALE, value.coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX)).apply()
+
+    /**
      * دریافت خودکار پیام چندرسانه‌ای از MMSC. خاموش که باشد، اعلانِ پیام در
      * گفتگو با دکمهٔ «دریافت» می‌ماند؛ هیچ پیامی گم نمی‌شود.
      */
     var mmsAutoDownload: Boolean
         get() = prefs.getBoolean(KEY_MMS_AUTO_DOWNLOAD, true)
         set(value) = prefs.edit().putBoolean(KEY_MMS_AUTO_DOWNLOAD, value).apply()
+
+    /**
+     * گزارش خوانده‌شدن MMS (`M-Read-Rec.ind`، ADR-0009)، فقط وقتی فرستنده خواسته
+     * باشد. پیش‌فرض خاموش است: خبر دادن از خواندن پیام به دیگری انتخاب کاربر است.
+     */
+    var mmsReadReports: Boolean
+        get() = prefs.getBoolean(KEY_MMS_READ_REPORTS, false)
+        set(value) = prefs.edit().putBoolean(KEY_MMS_READ_REPORTS, value).apply()
 
     /** فرستادن پیوست و پیام گروهی (MMS). خاموش که باشد، فقط پیامک ساده فرستاده می‌شود. */
     var mmsSending: Boolean
@@ -123,8 +178,16 @@ class AsudehSettings(context: Context) {
         put(KEY_PERSIAN_DIGITS, persianDigits.toString())
         put(KEY_SHOW_REASON, showReasonEverywhere.toString())
         put(KEY_MESSAGE_CLOCK, showMessageClock.toString())
+        put(KEY_TEXT_SCALE, conversationTextScale.toString())
+        put(KEY_COMPACT_LIST, compactList.toString())
+        put(KEY_ONE_LINE_PREVIEW, oneLinePreview.toString())
+        put(KEY_BUBBLE_COLOR, bubbleColor.toString())
+        put(KEY_SEND_DELAY, sendDelaySeconds.toString())
+        put(KEY_SEND_WITH_ENTER, sendWithEnter.toString())
+        put(KEY_NOTIFICATION_CONTENT, notificationContent.name)
         put(KEY_MMS_AUTO_DOWNLOAD, mmsAutoDownload.toString())
         put(KEY_MMS_SENDING, mmsSending.toString())
+        put(KEY_MMS_READ_REPORTS, mmsReadReports.toString())
         put(KEY_DISABLED_DEFAULTS, disabledDefaultRules.joinToString(SET_SEPARATOR))
         put(KEY_DISABLED_KEYWORDS, disabledDefaultKeywords.joinToString(SET_SEPARATOR))
     }
@@ -141,13 +204,29 @@ class AsudehSettings(context: Context) {
         values[KEY_SHOW_REASON]?.toBooleanStrictOrNull()?.let { showReasonEverywhere = it }
         values[KEY_MESSAGE_CLOCK]?.toBooleanStrictOrNull()?.let { showMessageClock = it }
         values[KEY_MMS_AUTO_DOWNLOAD]?.toBooleanStrictOrNull()?.let { mmsAutoDownload = it }
-        values[KEY_MMS_SENDING]?.toBooleanStrictOrNull()?.let { mmsSending = it }
+        importMms(values)
+        importSending(values)
+        values[KEY_TEXT_SCALE]?.toFloatOrNull()?.let { conversationTextScale = it }
         values[KEY_DISABLED_DEFAULTS]?.let {
             disabledDefaultRules = it.split(SET_SEPARATOR).filter(String::isNotBlank).toSet()
         }
         values[KEY_DISABLED_KEYWORDS]?.let {
             disabledDefaultKeywords = it.split(SET_SEPARATOR).filter(String::isNotBlank).toSet()
         }
+    }
+
+    private fun importSending(values: Map<String, String>) {
+        values[KEY_NOTIFICATION_CONTENT]?.let { notificationContent = enumOr(it, notificationContent) }
+        values[KEY_SEND_DELAY]?.toIntOrNull()?.let { sendDelaySeconds = it }
+        values[KEY_SEND_WITH_ENTER]?.toBooleanStrictOrNull()?.let { sendWithEnter = it }
+        values[KEY_COMPACT_LIST]?.toBooleanStrictOrNull()?.let { compactList = it }
+        values[KEY_ONE_LINE_PREVIEW]?.toBooleanStrictOrNull()?.let { oneLinePreview = it }
+        values[KEY_BUBBLE_COLOR]?.toIntOrNull()?.let { bubbleColor = it }
+    }
+
+    private fun importMms(values: Map<String, String>) {
+        values[KEY_MMS_SENDING]?.toBooleanStrictOrNull()?.let { mmsSending = it }
+        values[KEY_MMS_READ_REPORTS]?.toBooleanStrictOrNull()?.let { mmsReadReports = it }
     }
 
     private inline fun <reified T : Enum<T>> enumOr(name: String?, fallback: T): T =
@@ -163,6 +242,10 @@ class AsudehSettings(context: Context) {
             return name?.let { runCatching { enumValueOf<AppLanguage>(it) }.getOrNull() } ?: AppLanguage.SYSTEM
         }
 
+        const val TEXT_SCALE_MIN: Float = 0.85f
+        const val TEXT_SCALE_MAX: Float = 1.6f
+        const val SEND_DELAY_MAX: Int = 10
+
         private const val NAME = "asudeh-settings"
         private const val KEY_DELIVERY_REPORTS = "delivery_reports"
         private const val KEY_DIGEST = "digest"
@@ -174,8 +257,16 @@ class AsudehSettings(context: Context) {
         private const val KEY_PERSIAN_DIGITS = "persian_digits"
         private const val KEY_SHOW_REASON = "show_reason_everywhere"
         private const val KEY_MESSAGE_CLOCK = "show_message_clock"
+        private const val KEY_TEXT_SCALE = "conversation_text_scale"
+        private const val KEY_COMPACT_LIST = "compact_list"
+        private const val KEY_ONE_LINE_PREVIEW = "one_line_preview"
+        private const val KEY_BUBBLE_COLOR = "bubble_color"
+        private const val KEY_SEND_DELAY = "send_delay_seconds"
+        private const val KEY_SEND_WITH_ENTER = "send_with_enter"
+        private const val KEY_NOTIFICATION_CONTENT = "notification_content"
         private const val KEY_MMS_AUTO_DOWNLOAD = "mms_auto_download"
         private const val KEY_MMS_SENDING = "mms_sending"
+        private const val KEY_MMS_READ_REPORTS = "mms_read_reports"
         private const val KEY_DISABLED_DEFAULTS = "disabled_default_rules"
         private const val KEY_DISABLED_KEYWORDS = "disabled_default_keywords"
 

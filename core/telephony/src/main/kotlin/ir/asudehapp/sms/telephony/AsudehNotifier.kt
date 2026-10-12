@@ -16,6 +16,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import ir.asudehapp.sms.classifier.OtpCode
@@ -24,7 +25,9 @@ import ir.asudehapp.sms.classifier.receive.Notifier
 import ir.asudehapp.sms.data.DigestFrequency
 import ir.asudehapp.sms.data.HiddenCount
 import ir.asudehapp.sms.data.MessageEntity
+import ir.asudehapp.sms.data.NotificationContent
 import ir.asudehapp.sms.data.ScheduledMessageEntity
+import ir.asudehapp.sms.data.TelephonyProviderStore
 import ir.asudehapp.sms.model.Addresses
 import ir.asudehapp.sms.model.Category
 import ir.asudehapp.sms.model.Folder
@@ -78,6 +81,13 @@ class AsudehNotifier(
     private val openConversation: (Long) -> Intent,
     private val openFolder: (Folder) -> Intent,
     private val isMuted: suspend (Long) -> Boolean = { false },
+    /**
+     * میان‌بر گفتگو را می‌سازد و شناسه‌اش را برمی‌گرداند (ROADMAP E3)، تا اعلان
+     * پیامک شخصی در بخش «گفتگوها»ی اندروید ۱۱ به بالا برود.
+     */
+    private val conversationShortcut: (threadId: Long, name: String) -> String? = { _, _ -> null },
+    /** «نمایش در اعلان» (ROADMAP E4). */
+    private val content: () -> NotificationContent = { NotificationContent.FULL },
 ) : Notifier {
 
     @SuppressLint("MissingPermission")
@@ -104,12 +114,13 @@ class AsudehNotifier(
         val category = message.verdict.category
         val raw = message.raw
 
-        val title = when {
+        val shown = content()
+        val fullTitle = when {
             message.placement.showWarning -> context.getString(R.string.notify_suspect_title)
             raw.isMms -> context.getString(R.string.notify_mms_title, sender(raw.address))
             else -> sender(raw.address)
         }
-        val text = when {
+        val fullText = when {
             category == Category.OTP -> context.getString(R.string.notify_otp_text)
             message.placement.showWarning -> context.getString(R.string.notify_suspect_text)
             raw.isMms && raw.body.isBlank() -> context.getString(
@@ -118,6 +129,10 @@ class AsudehNotifier(
             else -> raw.body.take(MAX_PREVIEW)
         }
 
+        // «فقط نام» متن را برمی‌دارد و «هیچ» نام را هم (E4).
+        val title = if (shown == NotificationContent.NONE) context.getString(R.string.notify_new_message) else fullTitle
+        val text = if (shown == NotificationContent.FULL) fullText else context.getString(R.string.notify_hidden_text)
+
         val id = threadNotificationId(message.threadId)
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_stat_asudeh)
@@ -125,6 +140,18 @@ class AsudehNotifier(
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setWhen(raw.receivedAt)
+        if (isConversation(message) && shown != NotificationContent.NONE) {
+            val name = sender(raw.address)
+            conversationShortcut(message.threadId, name)?.let { shortcutId ->
+                val person = Person.Builder().setName(name).setKey(shortcutId).build()
+                builder.setShortcutId(shortcutId)
+                    .setStyle(
+                        NotificationCompat.MessagingStyle(Person.Builder().setName(context.getString(R.string.notify_me)).build())
+                            .addMessage(text, raw.receivedAt, person),
+                    )
+            }
+        }
+        builder
             .setAutoCancel(true)
             .setSilent(silent)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -136,7 +163,7 @@ class AsudehNotifier(
             builder.setPublicVersion(
                 NotificationCompat.Builder(context, channel)
                     .setSmallIcon(R.drawable.ic_stat_asudeh)
-                    .setContentTitle(sender(raw.address))
+                    .setContentTitle(title)
                     .setContentText(context.getString(R.string.notify_otp_text).takeIf { category == Category.OTP })
                     .build(),
             )
@@ -147,7 +174,12 @@ class AsudehNotifier(
             OtpCode.extract(raw.body)?.let { code ->
                 builder.addAction(
                     0,
-                    context.getString(R.string.action_copy_code, code),
+                    // برچسب دکمه خودش رمز را نشان می‌داد؛ با «فقط نام» یا «هیچ» نه.
+                    if (shown == NotificationContent.FULL) {
+                        context.getString(R.string.action_copy_code, code)
+                    } else {
+                        context.getString(R.string.action_copy_code_hidden)
+                    },
                     actionIntent(NotificationActionReceiver.ACTION_COPY_CODE, id, message) {
                         putExtra(NotificationActionReceiver.EXTRA_CODE, code)
                     },
@@ -225,6 +257,25 @@ class AsudehNotifier(
         }
     }
 
+    /** «یادم بینداز» (ROADMAP E1): متن خود پیامک، و لمسش گفتگو را باز می‌کند. */
+    @SuppressLint("MissingPermission")
+    fun notifyReminder(reminderId: Long, message: MessageEntity) {
+        if (!canNotify()) return
+        NotificationChannels.ensure(context)
+        val body = message.body.ifBlank { context.getString(R.string.notify_reminder_no_text) }
+        val notification = NotificationCompat.Builder(context, NotificationChannels.PERSONAL)
+            .setSmallIcon(R.drawable.ic_stat_asudeh)
+            .setContentTitle(context.getString(R.string.notify_reminder_title, sender(message.address)))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(contentIntent(message.threadId))
+            .setAutoCancel(true)
+            .build()
+        runCatching {
+            NotificationManagerCompat.from(context).notify(idOf(reminderId) xor REMINDER_SALT, notification)
+        }
+    }
+
     /**
      * MMSی که دریافتش از MMSC ممکن نشد. اعلانش در provider هست و از داخل
      * گفتگو دوباره دریافت می‌شود، پس بی‌صدا گم نمی‌شود.
@@ -260,7 +311,7 @@ class AsudehNotifier(
             if (count.promo > 0) add(resources.getQuantityString(R.plurals.digest_promo, count.promo, count.promo))
             if (count.scam > 0) add(resources.getQuantityString(R.plurals.digest_scam, count.scam, count.scam))
         }
-        val text = PersianText.persianDigits(
+        val text = localDigits(
             if (parts.size == 2) context.getString(R.string.digest_join, parts[0], parts[1]) else parts.single(),
         )
         val title = context.getString(
@@ -348,7 +399,23 @@ class AsudehNotifier(
     }
 
     private fun sender(address: String): String =
-        PersianText.persianDigits(address.ifBlank { context.getString(R.string.notify_unknown_sender) })
+        localDigits(
+            if (address.isBlank() || address == TelephonyProviderStore.UNKNOWN_SENDER) {
+                context.getString(R.string.notify_unknown_sender)
+            } else {
+                address
+            },
+        )
+
+    /**
+     * ارقام اعلان مثل رابط اپ: فارسی فقط وقتی رابط فارسی است و کاربر ارقام فارسی
+     * را خاموش نکرده (D50). در رابط انگلیسی همیشه لاتین.
+     */
+    private fun localDigits(text: String): String {
+        val persianUi = context.resources.getBoolean(R.bool.notify_persian_digits)
+        val wanted = persianUi && runCatching { context.telephonyHost.settings.persianDigits }.getOrDefault(true)
+        return if (wanted) PersianText.persianDigits(text) else PersianText.latinDigits(text)
+    }
 
     private fun contentIntent(threadId: Long): PendingIntent = PendingIntent.getActivity(
         context,
@@ -363,7 +430,22 @@ class AsudehNotifier(
             PackageManager.PERMISSION_GRANTED
     }
 
-    private fun channelFor(message: ClassifiedMessage): String = when {
+    /**
+     * فقط پیامک شخصی یک نفر (نه رمز، بانک، هشدار یا گروه) در بخش «گفتگوها»
+     * می‌رود؛ بقیه اعلان معمولی می‌مانند (E3).
+     */
+    private fun isConversation(message: ClassifiedMessage): Boolean {
+        val category = message.verdict.category
+        val personal = category == Category.PERSONAL || category == Category.UNKNOWN
+        return personal && !message.placement.showWarning && !message.raw.isGroup && canReplyTo(message.raw.address)
+    }
+
+    private fun channelFor(message: ClassifiedMessage): String = baseChannelFor(message).let { base ->
+        // کانال خود گفتگو (E4)، فقط جای «شخصی» و فقط اگر کاربر ساخته باشد.
+        if (base == NotificationChannels.PERSONAL) ThreadChannels.existing(context, message.threadId) ?: base else base
+    }
+
+    private fun baseChannelFor(message: ClassifiedMessage): String = when {
         message.placement.showWarning -> NotificationChannels.SUSPECT
         message.verdict.category == Category.OTP -> NotificationChannels.OTP
         message.verdict.category == Category.BANK -> NotificationChannels.BANK
@@ -375,6 +457,7 @@ class AsudehNotifier(
         private const val MAX_PREVIEW = 200
         private const val SEND_FAILED_SALT = 0x5E1D
         private const val SCHEDULE_MISSED_SALT = 0x5C4E
+        private const val REMINDER_SALT = 0x4E31
         private const val THREAD_SALT = 0x7A11
         private const val DIGEST_ID = 0x0D16
 

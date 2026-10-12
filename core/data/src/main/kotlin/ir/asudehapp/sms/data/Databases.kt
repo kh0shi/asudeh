@@ -59,8 +59,10 @@ class AsudehConverters {
         TrashedMessageEntity::class,
         ScheduledMessageEntity::class,
         ThreadSummaryEntity::class,
+        StarredMessageEntity::class,
+        ReminderEntity::class,
     ],
-    version = 6,
+    version = 11,
     exportSchema = true,
 )
 @TypeConverters(AsudehConverters::class)
@@ -73,6 +75,10 @@ abstract class IndexDatabase : RoomDatabase() {
     abstract fun trash(): TrashDao
 
     abstract fun scheduled(): ScheduledMessageDao
+
+    abstract fun starred(): StarredDao
+
+    abstract fun reminders(): ReminderDao
 
     companion object {
         const val NAME = "index.db"
@@ -91,6 +97,11 @@ abstract class IndexDatabase : RoomDatabase() {
                 IndexMigrations.V3_V4,
                 IndexMigrations.V4_V5,
                 IndexMigrations.V5_V6,
+                IndexMigrations.V6_V7,
+                IndexMigrations.V7_V8,
+                IndexMigrations.V8_V9,
+                IndexMigrations.V9_V10,
+                IndexMigrations.V10_V11,
             ).addCallback(object : RoomCallback() {
                 override fun onOpen(db: SupportSQLiteDatabase) = IndexMigrations.ensureThreadSummary(db)
             }).build().also { instance = it }
@@ -99,13 +110,19 @@ abstract class IndexDatabase : RoomDatabase() {
 }
 
 /**
- * قواعد کاربر (`Allowlist` و `Blocklist`). این‌ها از هیچ جای دیگری قابل بازسازی
+ * قواعد کاربر (`Allowlist` و `Blocklist`) و از نسخهٔ ۴ پاسخ‌های آماده‌ای که خودش
+ * نوشته (ADR-0017). این‌ها از هیچ جای دیگری قابل بازسازی
  * نیستند، پس جدا از ایندکس نگه داشته می‌شوند: هرگز migration مخرب ندارند و در
  * انتقال گوشی‌به‌گوشی منتقل می‌شوند (D57).
  */
 @Database(
-    entities = [SenderRuleEntity::class, KeywordRuleEntity::class],
-    version = 2,
+    entities = [
+        SenderRuleEntity::class,
+        KeywordRuleEntity::class,
+        SenderPatternRuleEntity::class,
+        QuickReplyEntity::class,
+    ],
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(AsudehConverters::class)
@@ -114,6 +131,10 @@ abstract class RulesDatabase : RoomDatabase() {
     abstract fun senderRules(): SenderRuleDao
 
     abstract fun keywordRules(): KeywordRuleDao
+
+    abstract fun senderPatternRules(): SenderPatternRuleDao
+
+    abstract fun quickReplies(): QuickReplyDao
 
     companion object {
         const val NAME = "rules.db"
@@ -126,7 +147,11 @@ abstract class RulesDatabase : RoomDatabase() {
                 context.applicationContext,
                 RulesDatabase::class.java,
                 NAME,
-            ).addMigrations(RulesMigrations.V1_V2).build().also { instance = it }
+            ).addMigrations(
+                RulesMigrations.V1_V2,
+                RulesMigrations.V2_V3,
+                RulesMigrations.V3_V4,
+            ).build().also { instance = it }
         }
     }
 }
@@ -144,6 +169,33 @@ object RulesMigrations {
     internal val V1_V2_SQL: List<String> = listOf(
         "CREATE TABLE IF NOT EXISTS `keyword_rule` (`normalized` TEXT NOT NULL, `keyword` TEXT NOT NULL, " +
             "`kind` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`normalized`))",
+    )
+
+    /** نسخهٔ ۳: الگوهای فرستنده، مثل `5000*` (ADR-0016). یک جدول تازه، بدون تغییر در جدول‌های قبلی. */
+    val V2_V3: Migration = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            for (statement in V2_V3_SQL) db.execSQL(statement)
+        }
+    }
+
+    internal val V2_V3_SQL: List<String> = listOf(
+        "CREATE TABLE IF NOT EXISTS `sender_pattern_rule` (`prefix` TEXT NOT NULL, `pattern` TEXT NOT NULL, " +
+            "`kind` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`prefix`))",
+    )
+
+    /**
+     * نسخهٔ ۴: پاسخ‌های آماده‌ای که خود کاربر می‌نویسد (ADR-0017). یک جدول تازه
+     * و خالی، بدون تغییر در جدول‌های قبلی.
+     */
+    val V3_V4: Migration = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            for (statement in V3_V4_SQL) db.execSQL(statement)
+        }
+    }
+
+    internal val V3_V4_SQL: List<String> = listOf(
+        "CREATE TABLE IF NOT EXISTS `quick_reply` (`body` TEXT NOT NULL, `position` INTEGER NOT NULL, " +
+            "PRIMARY KEY(`body`))",
     )
 }
 
@@ -259,6 +311,66 @@ object IndexMigrations {
             for (statement in V5_V6_SQL) db.execSQL(statement)
         }
     }
+
+    /** نسخهٔ ۷: جدول پیامک‌های نشان‌دار (ROADMAP D6). چیزی از جدول‌های قبلی عوض نمی‌شود. */
+    val V6_V7: Migration = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            for (statement in V6_V7_SQL) db.execSQL(statement)
+        }
+    }
+
+    internal val V6_V7_SQL: List<String> = listOf(
+        "CREATE TABLE IF NOT EXISTS `starred_message` (`kind` TEXT NOT NULL, `providerId` INTEGER NOT NULL, " +
+            "`starredAt` INTEGER NOT NULL, PRIMARY KEY(`kind`, `providerId`))",
+        "CREATE INDEX IF NOT EXISTS `index_starred_message_starredAt` ON `starred_message` (`starredAt`)",
+    )
+
+    /** نسخهٔ ۸: جدول یادآورها (ROADMAP E1). چیزی از جدول‌های قبلی عوض نمی‌شود. */
+    val V7_V8: Migration = object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            for (statement in V7_V8_SQL) db.execSQL(statement)
+        }
+    }
+
+    internal val V7_V8_SQL: List<String> = listOf(
+        "CREATE TABLE IF NOT EXISTS `reminder` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+            "`kind` TEXT NOT NULL, `providerId` INTEGER NOT NULL, `threadId` INTEGER NOT NULL, " +
+            "`remindAt` INTEGER NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS `index_reminder_remindAt` ON `reminder` (`remindAt`)",
+    )
+
+    /** نسخهٔ ۹: سیم‌کارت آخرین ارسال هر گفتگو (ROADMAP E7). فقط یک ستون با پیش‌فرض اضافه می‌شود. */
+    val V8_V9: Migration = object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            for (statement in V8_V9_SQL) db.execSQL(statement)
+        }
+    }
+
+    internal val V8_V9_SQL: List<String> = listOf(
+        "ALTER TABLE `thread_pref` ADD COLUMN `subId` INTEGER NOT NULL DEFAULT -1",
+    )
+
+    /** نسخهٔ ۱۰: رنگ حباب هر گفتگو (ROADMAP E8). فقط یک ستون با پیش‌فرض اضافه می‌شود. */
+    val V9_V10: Migration = object : Migration(9, 10) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            for (statement in V9_V10_SQL) db.execSQL(statement)
+        }
+    }
+
+    internal val V9_V10_SQL: List<String> = listOf(
+        "ALTER TABLE `thread_pref` ADD COLUMN `bubbleColor` INTEGER NOT NULL DEFAULT -1",
+    )
+
+    /** نسخهٔ ۱۱: نام گفتگوی گروهی (ROADMAP E9). فقط یک ستون با پیش‌فرض اضافه می‌شود. */
+    val V10_V11: Migration = object : Migration(10, 11) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            for (statement in V10_V11_SQL) db.execSQL(statement)
+        }
+    }
+
+    internal val V10_V11_SQL: List<String> = listOf(
+        "ALTER TABLE `thread_pref` ADD COLUMN `title` TEXT NOT NULL DEFAULT ''",
+    )
 
     /** ستون‌های خروجی مشترک بین triggerها و پر کردن اولیهٔ `thread_summary`. */
     private const val THREAD_SUMMARY_COLUMNS =

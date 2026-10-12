@@ -6,6 +6,8 @@ import android.content.Context
 import android.provider.Telephony
 import ir.asudehapp.sms.mms.MmsPart
 import ir.asudehapp.sms.model.Folder
+import ir.asudehapp.sms.model.QuickReplies
+import ir.asudehapp.sms.model.SenderPattern
 import ir.asudehapp.sms.persian.KeywordMatch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -27,7 +29,7 @@ data class ImportResult(
 )
 
 /**
- * پشتیبان دستی به فایل با SAF (D57): پیامک‌ها، «قواعد من» و تنظیمات. پشتیبان
+ * پشتیبان دستی به فایل با SAF (D57): پیامک‌ها، «قواعد من»، پاسخ‌های آماده و تنظیمات. پشتیبان
  * ابری عمداً خاموش است؛ این فایل فقط جایی می‌رود که خود کاربر انتخاب کند.
  */
 class BackupManager(
@@ -43,24 +45,14 @@ class BackupManager(
      */
     suspend fun export(output: OutputStream, appVersion: String, settings: AsudehSettings): ExportResult =
         withContext(Dispatchers.IO) {
-            val rules = rulesDatabase.senderRules().all()
-            val keywords = rulesDatabase.keywordRules().all()
+            val header = buildHeader(appVersion, settings)
             val smsFolders = repository.foldersByProviderId(MessageEntity.KIND_SMS)
             val mmsFolders = repository.foldersByProviderId(MessageEntity.KIND_MMS)
+            val smsStars = repository.starredIds(MessageEntity.KIND_SMS)
+            val mmsStars = repository.starredIds(MessageEntity.KIND_MMS)
             var count = 0
             output.bufferedWriter(Charsets.UTF_8).use { writer ->
-                BackupFormat.writeHeader(
-                    writer,
-                    BackupFormat.Header(
-                        createdAt = System.currentTimeMillis(),
-                        appVersion = appVersion,
-                        settings = settings.export(),
-                        rules = rules.map { BackupFormat.Rule(it.address, it.kind.name, it.createdAt) },
-                        keywordRules = keywords.map {
-                            BackupFormat.KeywordRule(it.keyword, it.kind.name, it.createdAt)
-                        },
-                    ),
-                )
+                BackupFormat.writeHeader(writer, header)
                 context.contentResolver.query(
                     Telephony.Sms.CONTENT_URI,
                     PROJECTION,
@@ -88,15 +80,33 @@ class BackupManager(
                                 read = cursor.getInt(read) == 1,
                                 subId = cursor.getInt(subId),
                                 folder = smsFolders[cursor.getLong(id)]?.name,
+                                starred = cursor.getLong(id) in smsStars,
                             ),
                         )
                         count++
                     }
                 } ?: error("Telephony Provider در دسترس نیست")
-                count += exportMms(writer, mmsFolders)
+                count += exportMms(writer, mmsFolders, mmsStars)
             }
-            ExportResult(count, rules.size + keywords.size)
+            ExportResult(count, header.rules.size + header.keywordRules.size + header.senderPatterns.size)
         }
+
+    /** سرایند پشتیبان: تنظیمات، همهٔ «قواعد من»، نام گفتگوهای گروهی و پاسخ‌های آماده. */
+    private suspend fun buildHeader(appVersion: String, settings: AsudehSettings): BackupFormat.Header =
+        BackupFormat.Header(
+            createdAt = System.currentTimeMillis(),
+            appVersion = appVersion,
+            settings = settings.export(),
+            rules = rulesDatabase.senderRules().all().map { BackupFormat.Rule(it.address, it.kind.name, it.createdAt) },
+            keywordRules = rulesDatabase.keywordRules().all().map {
+                BackupFormat.KeywordRule(it.keyword, it.kind.name, it.createdAt)
+            },
+            groupNames = repository.titledThreads().map { (who, name) -> BackupFormat.GroupName(who, name) },
+            senderPatterns = rulesDatabase.senderPatternRules().all().map {
+                BackupFormat.SenderPatternRule(it.pattern, it.kind.name, it.createdAt)
+            },
+            quickReplies = repository.currentQuickReplies(),
+        )
 
     /**
      * MMSها، partهاشان با [MmsProviderStore.allParts] و base64. اعلان‌هایی که
@@ -104,7 +114,7 @@ class BackupManager(
      * می‌شوند: چیزی برای پشتیبان‌گیری ندارند و با دریافت دوباره یا اعلان WAP
      * بعدی جایگزین می‌شوند.
      */
-    private suspend fun exportMms(writer: Writer, folders: Map<Long, Folder>): Int {
+    private suspend fun exportMms(writer: Writer, folders: Map<Long, Folder>, stars: Set<Long>): Int {
         val threadRecipients = mmsStore.threadRecipients()
         var count = 0
         for (chunk in mmsStore.readIds().chunked(MMS_CHUNK)) {
@@ -122,6 +132,7 @@ class BackupManager(
                         read = pm.read,
                         subId = pm.subId,
                         folder = folders[pm.id]?.name,
+                        starred = pm.id in stars,
                         parts = parts.map {
                             BackupFormat.Part(
                                 contentType = it.contentType,
@@ -171,6 +182,24 @@ class BackupManager(
                     rules++
                 }
 
+                // الگوهای فرستنده (ADR-0016)، با همان ادغام: الگویی که روی همین
+                // گوشی هست، جایش را به فایل نمی‌دهد.
+                val patternDao = rulesDatabase.senderPatternRules()
+                val existingPatterns = patternDao.all().map { it.prefix }.toSet()
+                for (rule in header.senderPatterns) {
+                    val prefix = SenderPattern.normalize(rule.pattern) ?: continue
+                    if (prefix in existingPatterns) continue
+                    val kind = runCatching { SenderRuleKind.valueOf(rule.kind) }.getOrNull() ?: continue
+                    patternDao.put(SenderPatternRuleEntity(prefix, rule.pattern, kind, rule.createdAt))
+                    rules++
+                }
+
+                // پاسخ‌های آماده (ADR-0017)، با همان ادغام: پاسخ‌های همین گوشی سر
+                // جایشان می‌مانند و تازه‌های فایل، تا سقف، به آخر اضافه می‌شوند.
+                if (header.quickReplies.isNotEmpty()) {
+                    repository.updateQuickReplies { QuickReplies.merge(it, header.quickReplies) }
+                }
+
                 // پیامک و MMS پشت‌سرهم و یکجا خوانده می‌شوند (فایل یک‌بار و
                 // پشت‌سرهم است، D57)، پس هر دو نوع تکراری‌یابی و نوشتن‌شان اینجا
                 // با هم پیش می‌رود.
@@ -181,6 +210,8 @@ class BackupManager(
                 var corrupt = 0
                 val smsPlacements = HashMap<Long, Folder>()
                 val mmsPlacements = HashMap<Long, Folder>()
+                val smsStars = ArrayList<Long>()
+                val mmsStars = ArrayList<Long>()
                 for (message in BackupFormat.readMessages(reader) { corrupt++ }) {
                     when (message) {
                         is BackupFormat.Sms -> {
@@ -198,6 +229,7 @@ class BackupManager(
                             if (folder != null && folder != Folder.INBOX) {
                                 smsPlacements[ContentUris.parseId(uri)] = folder
                             }
+                            if (message.starred) smsStars += ContentUris.parseId(uri)
                         }
                         is BackupFormat.Mms -> {
                             if (!existingMms.add(message.key)) {
@@ -231,6 +263,7 @@ class BackupManager(
                             added++
                             val folder = message.folder?.let { runCatching { Folder.valueOf(it) }.getOrNull() }
                             if (folder != null && folder != Folder.INBOX) mmsPlacements[stored.providerId] = folder
+                            if (message.starred) mmsStars += stored.providerId
                         }
                     }
                 }
@@ -240,9 +273,26 @@ class BackupManager(
                 repository.sync()
                 repository.restoreFolders(MessageEntity.KIND_SMS, smsPlacements)
                 repository.restoreFolders(MessageEntity.KIND_MMS, mmsPlacements)
+                repository.restoreStars(MessageEntity.KIND_SMS, smsStars)
+                repository.restoreStars(MessageEntity.KIND_MMS, mmsStars)
+                restoreGroupNames(header.groupNames)
                 ImportResult(added, duplicates, corrupt, rules)
             }
         }
+
+    /**
+     * نام گفتگوهای گروهی، روی گفتگویی با همان طرف‌ها. نامی که کاربر روی همین
+     * گوشی گذاشته، جایش را به فایل نمی‌دهد.
+     */
+    private suspend fun restoreGroupNames(names: List<BackupFormat.GroupName>) {
+        for (group in names) {
+            if (group.participants.isEmpty() || group.name.isBlank()) continue
+            val threadId = runCatching {
+                Telephony.Threads.getOrCreateThreadId(context, group.participants.toSet())
+            }.getOrNull() ?: continue
+            if (repository.threadTitle(threadId).isEmpty()) repository.setThreadTitle(threadId, group.name)
+        }
+    }
 
     private fun existingKeys(): HashSet<String> {
         val keys = HashSet<String>()

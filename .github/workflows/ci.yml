@@ -39,6 +39,10 @@ jobs:
       - name: اجرای آزمون‌های واحد
         run: ./gradlew --no-daemon :core:model:test :core:persian:test :core:classifier:test :core:mms:test
 
+      # D62: فقط کد تازه سنجیده می‌شود؛ وضع موجود در config/detekt/baseline.xml است.
+      - name: detekt
+        run: ./gradlew --no-daemon :detekt
+
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -101,12 +105,20 @@ jobs:
           report=app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
           [ -f "$report" ] && cat "$report" || echo "گزارش lint ساخته نشد"
 
+      # اصل ۷ دربارهٔ APKی است که به کاربر می‌رسد، یعنی release. نسخهٔ debug
+      # کتابخانه‌های دیباگ Compose را هم دارد و معیار درستی نیست.
+      - name: ساخت نسخهٔ release
+        run: ./gradlew --no-daemon :app:assembleRelease
+
       - name: حجم APK زیر ۱۰ مگابایت
         run: |
-          ./gradlew --no-daemon :app:assembleRelease
           apk=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          if [ -z "$apk" ]; then
+            echo "APK نسخهٔ release پیدا نشد"
+            exit 1
+          fi
           size=$(stat -c%s "$apk")
-          echo "حجم APK: $((size / 1024 / 1024)) مگابایت"
+          echo "حجم APK نسخهٔ release ($apk): $((size / 1024)) کیلوبایت"
           if [ "$size" -gt 10485760 ]; then
             echo "حجم APK از بودجهٔ ۱۰ مگابایت (اصل ۷) بیشتر است"
             exit 1
@@ -117,3 +129,135 @@ jobs:
         with:
           name: android-reports
           path: app/build/reports/
+
+  # D64: آزمون ابزاری مسیر دریافت روی شبیه‌ساز. پیامک واقعاً از مودم شبیه‌ساز
+  # می‌رسد و ثابت می‌شود در provider و index.db هست، حتی با طبقه‌بند خراب
+  # (ADR-0003). جزئیات در scripts/ci/receive-test.sh.
+  receive:
+    name: آزمون دریافت روی شبیه‌ساز
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: فعال کردن KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: ساخت APK اپ و آزمون
+        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: دریافت پیامک، عادی و با طبقه‌بند خراب
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash scripts/ci/receive-test.sh
+
+  # D65 (ROADMAP B5): build بازتولیدپذیر. نسخهٔ release دو بار، روی دو runner جدا و
+  # بدون کش Gradle، از همین کامیت ساخته می‌شود و دو APK بدون امضا باید بایت‌به‌بایت
+  # یکی باشند. اگر نبودند، diffoscope تفاوت را در لاگ و artifact نشان می‌دهد.
+  reproducible-build:
+    name: ساخت release (${{ matrix.copy }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        copy: [a, b]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
+
+      - name: ساخت نسخهٔ release بدون کش
+        run: ./gradlew --no-daemon --no-build-cache :app:assembleRelease
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.copy }}
+          path: app/build/outputs/apk/release/*.apk
+
+      # baseline.prof گاهی بین دو ساخت فرق دارد. فایل‌های میانی ART profile را
+      # نگه می‌داریم تا معلوم شود کدام مرحله (ادغام، بازنویسی R8 یا فشرده‌سازی)
+      # ناهمسان است.
+      - name: جمع کردن فایل‌های میانی profile
+        run: |
+          mkdir -p profiles
+          find app/build/intermediates app/build/outputs -type f -iname '*prof*' 2>/dev/null \
+            | while read -r f; do mkdir -p "profiles/$(dirname "$f")"; cp "$f" "profiles/$f"; done
+          find profiles -type f | sort
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: profiles-${{ matrix.copy }}
+          path: profiles/
+          if-no-files-found: warn
+
+  reproducible:
+    name: بازتولیدپذیری APK
+    needs: reproducible-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: profiles-*
+
+      - name: دو APK یکی‌اند
+        run: |
+          a=$(find release-a -name '*.apk' | head -1)
+          b=$(find release-b -name '*.apk' | head -1)
+          sha256sum "$a" "$b"
+          if cmp -s "$a" "$b"; then
+            echo "دو ساخت مستقل بایت‌به‌بایت یکی‌اند"
+            exit 0
+          fi
+          echo "دو ساخت از یک کامیت فرق دارند (D65)"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends diffoscope >/dev/null
+          diffoscope --text diffoscope.txt --max-report-size 2000000 "$a" "$b" || true
+          head -300 diffoscope.txt
+          echo "فایل‌های میانی profile که فرق دارند:"
+          diff -rq profiles-a profiles-b || true
+          (cd profiles-a && find . -type f -name '*.txt') | while read -r f; do
+            [ -f "profiles-b/$f" ] && diff -u "profiles-a/$f" "profiles-b/$f" | head -60
+          done
+          exit 1
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: diffoscope
+          path: |
+            diffoscope.txt
+            profiles-a/
+            profiles-b/

@@ -7,6 +7,18 @@ plugins {
     alias(libs.plugins.androidx.baselineprofile)
 }
 
+/**
+ * D65 (ROADMAP A3): کلید امضای release بیرون از مخزن است. مقدارها از
+ * `~/.gradle/gradle.properties` یا متغیر محیطی همنام خوانده می‌شوند؛ هیچ کلید یا
+ * رمزی در مخزن نیست. بدون `ASUDEH_KEYSTORE` ساخت release مثل قبل است (بدون
+ * signingConfig، پس `app-release-unsigned.apk`) و CI و بنچمارک نمی‌شکنند.
+ * جزئیات در docs/BUILD.md، بخش «امضای release».
+ */
+fun signingValue(name: String): String? =
+    providers.gradleProperty(name).orElse(providers.environmentVariable(name)).orNull?.takeIf { it.isNotBlank() }
+
+val releaseKeystore: String? = signingValue("ASUDEH_KEYSTORE")
+
 android {
     namespace = "ir.asudehapp.sms"
     compileSdk = 35
@@ -16,13 +28,40 @@ android {
         applicationId = "ir.asudehapp.sms"
         minSdk = 26
         targetSdk = 35
+        // D66: versionName نسخهٔ SemVer است. versionCode شمارنده‌ای است که با هر
+        // انتشار (بتا هم) یکی بالا می‌رود و هرگز پایین نمی‌آید؛ اندروید نصب
+        // نسخه‌ای با versionCode کمتر را روی نسخهٔ نصب‌شده نمی‌پذیرد.
         versionCode = 2
         versionName = "1.0.0-beta1"
+
+        // D64: آزمون ابزاری مسیر دریافت با Application آزمون (app/src/androidTest).
+        testInstrumentationRunner = "ir.asudehapp.sms.app.AsudehTestRunner"
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            fun required(name: String): String = signingValue(name)
+                ?: throw GradleException("ASUDEH_KEYSTORE تنظیم شده ولی $name نه (docs/BUILD.md)")
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = required("ASUDEH_KEYSTORE_PASSWORD")
+                keyAlias = required("ASUDEH_KEY_ALIAS")
+                keyPassword = required("ASUDEH_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // B6: R8 کد و منابع بی‌استفاده را برمی‌دارد. قواعد keep در
+            // proguard-rules.pro است؛ Room، kotlinx.serialization و androidx
+            // قواعد خودشان را همراه دارند. فایل mapping هر نسخه
+            // (app/build/outputs/mapping/release/mapping.txt) برای خواندن گزارش
+            // خطای کاربران (D58) لازم است و باید کنار APK منتشرشده نگه داشته شود.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 
@@ -42,6 +81,14 @@ android {
     lint {
         warningsAsErrors = false
         abortOnError = true
+        // دسترس‌پذیری (M5 در D68): هشدارهای lint در این دسته خطا هستند.
+        error += setOf(
+            "ContentDescription",
+            "ClickableViewAccessibility",
+            "KeyboardInaccessibleWidget",
+            "LabelFor",
+            "GetContentDescriptionOverride",
+        )
     }
 }
 
@@ -65,6 +112,9 @@ dependencies {
     implementation(libs.androidx.profileinstaller)
 
     baselineProfile(project(":baselineprofile"))
+
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }
 
 // D63: پلاگین androidx.baselineprofile خودش build-typeهای «benchmarkRelease»

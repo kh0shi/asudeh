@@ -40,13 +40,32 @@ object BackupFormat {
         val rules: List<Rule> = emptyList(),
         /** کلیدواژه‌های «قواعد من» (ADR-0012). پشتیبان‌های قدیمی‌تر این را ندارند. */
         val keywordRules: List<KeywordRule> = emptyList(),
+        /**
+         * نام گفتگوهای گروهی (ROADMAP E9). با طرف‌های گفتگو نگه داشته می‌شود، نه
+         * شناسهٔ آن، چون شناسهٔ گفتگو در گوشی دیگر فرق دارد.
+         */
+        val groupNames: List<GroupName> = emptyList(),
+        /** الگوهای فرستندهٔ «قواعد من» (ADR-0016). پشتیبان‌های قدیمی‌تر این را ندارند. */
+        val senderPatterns: List<SenderPatternRule> = emptyList(),
+        /**
+         * پاسخ‌های آماده‌ای که خود کاربر نوشته، به ترتیب خودش (ADR-0017).
+         * پشتیبان‌های قدیمی‌تر این را ندارند.
+         */
+        val quickReplies: List<String> = emptyList(),
     )
+
+    @Serializable
+    data class GroupName(val participants: List<String>, val name: String)
 
     @Serializable
     data class Rule(val address: String, val kind: String, val createdAt: Long)
 
     @Serializable
     data class KeywordRule(val keyword: String, val kind: String, val createdAt: Long)
+
+    /** الگو همان‌طور که کاربر نوشته؛ پیشوند یکسان‌شده هنگام بازگردانی دوباره ساخته می‌شود. */
+    @Serializable
+    data class SenderPatternRule(val pattern: String, val kind: String, val createdAt: Long)
 
     /** یک پیامک یا MMS در پشتیبان؛ برای خواندن یکجای هر دو نوع پشت‌سرهم. */
     sealed interface Message {
@@ -71,6 +90,8 @@ object BackupFormat {
          * عادی‌اند، برای همین پیش‌فرض «sms» است.
          */
         val kind: String = "sms",
+        /** نشان کاربر (ROADMAP D6). پشتیبان‌های قدیمی‌تر این کلید را ندارند. */
+        val starred: Boolean = false,
     ) : Message {
         override val key: String get() = dedupeKey(address, date, type, body)
     }
@@ -100,6 +121,8 @@ object BackupFormat {
         val folder: String? = null,
         val parts: List<Part> = emptyList(),
         val kind: String = "mms",
+        /** نشان کاربر (ROADMAP D6). */
+        val starred: Boolean = false,
     ) : Message {
         /**
          * کلید تکراری بودن. متن یا partها معیار مطمئنی نیستند (عکس یک پیام ممکن

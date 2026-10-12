@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,12 +22,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,21 +40,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import ir.asudehapp.sms.R
 import ir.asudehapp.sms.data.AppLanguage
+import ir.asudehapp.sms.data.AsudehSettings
 import ir.asudehapp.sms.data.BackupFormat
 import ir.asudehapp.sms.data.DateStyle
 import ir.asudehapp.sms.data.DigestFrequency
 import ir.asudehapp.sms.data.KeywordRuleEntity
+import ir.asudehapp.sms.data.NotificationContent
+import ir.asudehapp.sms.data.SenderPatternRuleEntity
 import ir.asudehapp.sms.data.SenderRuleEntity
 import ir.asudehapp.sms.data.SenderRuleKind
 import ir.asudehapp.sms.data.ThemeMode
 import ir.asudehapp.sms.model.DefaultRule
 import ir.asudehapp.sms.model.DefaultRules
+import ir.asudehapp.sms.model.SenderPattern
 import ir.asudehapp.sms.persian.JalaliDate
+import ir.asudehapp.sms.telephony.DelayedSend
 import ir.asudehapp.sms.ui.LocalUiIsPersian
 import java.util.Calendar
 
@@ -92,6 +103,7 @@ fun SettingsScreen(model: AsudehViewModel, isDefaultApp: Boolean) {
             ThemeMode.SYSTEM to R.string.theme_system,
             ThemeMode.LIGHT to R.string.theme_light,
             ThemeMode.DARK to R.string.theme_dark,
+            ThemeMode.BLACK to R.string.theme_black,
         )) {
             Choice(stringResource(label), settings.theme == value) { model.setTheme(value) }
         }
@@ -118,6 +130,19 @@ fun SettingsScreen(model: AsudehViewModel, isDefaultApp: Boolean) {
             settings.showMessageClock,
             model::setShowMessageClock,
         )
+        TextScaleSlider(settings.conversationTextScale, model::setConversationTextScale)
+        ListDensityToggles(settings, model)
+        BubbleColorSetting(settings.bubbleColor, model::setBubbleColor)
+
+        // «نمایش در اعلان» (ROADMAP E4).
+        Section(stringResource(R.string.settings_notification_content))
+        for ((value, label) in listOf(
+            NotificationContent.FULL to R.string.notification_content_full,
+            NotificationContent.NAME_ONLY to R.string.notification_content_name,
+            NotificationContent.NONE to R.string.notification_content_none,
+        )) {
+            Choice(stringResource(label), settings.notificationContent == value) { model.setNotificationContent(value) }
+        }
 
         Section(stringResource(R.string.settings_sending))
         Toggle(
@@ -126,6 +151,10 @@ fun SettingsScreen(model: AsudehViewModel, isDefaultApp: Boolean) {
             settings.deliveryReports,
             model::setDeliveryReports,
         )
+        // «پاسخ‌های آماده»: فقط متن خود کاربر (ADR-0017).
+        Link(stringResource(R.string.quick_replies), stringResource(R.string.quick_replies_settings_hint)) {
+            model.navigate(Destination.QuickReplyList)
+        }
 
         // پیام چندرسانه‌ای همیشه ذخیره می‌شود؛ این‌ها فقط دریافت خودکار و
         // فرستادن را خاموش می‌کنند، پس هیچ پیامی گم نمی‌شود.
@@ -141,6 +170,12 @@ fun SettingsScreen(model: AsudehViewModel, isDefaultApp: Boolean) {
             stringResource(R.string.settings_mms_sending_hint),
             settings.mmsSending,
             model::setMmsSending,
+        )
+        Toggle(
+            stringResource(R.string.settings_mms_read_reports),
+            stringResource(R.string.settings_mms_read_reports_hint),
+            settings.mmsReadReports,
+            model::setMmsReadReports,
         )
 
         Section(stringResource(R.string.settings_backup))
@@ -164,6 +199,8 @@ fun SettingsScreen(model: AsudehViewModel, isDefaultApp: Boolean) {
 
         // هر چیزی که به تبلیغ و پیامک پنهان مربوط است، یک‌جا و در پایین صفحه.
         Section(stringResource(R.string.settings_spam))
+        // «آمار آرامش» (ADR-0019): فقط شمارش در لحظه، همین‌جا کنار قواعد.
+        CalmStats(model)
         Link(stringResource(R.string.settings_rules), stringResource(R.string.settings_rules_hint)) {
             model.navigate(Destination.Rules)
         }
@@ -190,6 +227,17 @@ fun SettingsScreen(model: AsudehViewModel, isDefaultApp: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Toggle(stringResource(R.string.settings_dynamic_color), null, settings.dynamicColor, model::setDynamicColor)
         }
+        SendDelayChoices(settings.sendDelaySeconds, model::setSendDelaySeconds)
+        Toggle(
+            stringResource(R.string.settings_send_enter),
+            stringResource(R.string.settings_send_enter_hint),
+            settings.sendWithEnter,
+            model::setSendWithEnter,
+        )
+        // نمای خواندنی، فقط روی همین گوشی (ADR-0018)؛ برای `P-Pro`، پس در «پیشرفته».
+        Link(stringResource(R.string.bank_summary), stringResource(R.string.bank_summary_settings_hint)) {
+            model.navigate(Destination.BankSummary)
+        }
 
         Section(stringResource(R.string.settings_about))
         Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
@@ -207,6 +255,38 @@ fun SettingsScreen(model: AsudehViewModel, isDefaultApp: Boolean) {
                 Modifier.padding(top = 8.dp),
                 style = MaterialTheme.typography.bodySmall,
             )
+        }
+    }
+}
+
+/**
+ * «آمار آرامش» (ADR-0019): تبلیغ‌هایی که این ماه پنهان‌اند، و اگر بود پیامک‌های
+ * مشکوک جداشده. هر بار که تنظیمات باز می‌شود از ایندکس شمرده می‌شود؛ ماه همان
+ * تقویم رابط است. نه نمودار، نه مقایسه؛ فقط یک جملهٔ آرام.
+ */
+@Composable
+private fun CalmStats(model: AsudehViewModel) {
+    val jalali = LocalUseJalali.current
+    LaunchedEffect(jalali) { model.loadCalmStats(jalali) }
+    val stats by model.calmStats.collectAsState()
+    val count = stats
+    if (count != null) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text(
+                if (count.promo == 0) {
+                    stringResource(R.string.calm_stats_none)
+                } else {
+                    Texts.count(R.plurals.calm_stats_promo, count.promo)
+                },
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            if (count.scam > 0) {
+                Text(
+                    Texts.count(R.plurals.calm_stats_scam, count.scam),
+                    Modifier.padding(top = 2.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
     }
 }
@@ -234,6 +314,7 @@ private fun Choice(label: String, selected: Boolean, onSelect: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -243,11 +324,86 @@ private fun Choice(label: String, selected: Boolean, onSelect: () -> Unit) {
     }
 }
 
+/**
+ * اندازهٔ متن گفتگو (ROADMAP D7). مقدار هنگام کشیدن فقط روی نمونه دیده می‌شود
+ * و با رها کردن انگشت ذخیره می‌شود.
+ */
+@Composable
+private fun TextScaleSlider(scale: Float, onChange: (Float) -> Unit) {
+    var value by remember(scale) { mutableFloatStateOf(scale) }
+    val label = stringResource(R.string.settings_text_scale)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            stringResource(R.string.settings_text_scale_sample),
+            Modifier.padding(vertical = 4.dp),
+            style = MaterialTheme.typography.bodyLarge.let { it.copy(fontSize = it.fontSize * value) },
+        )
+        Slider(
+            value = value,
+            onValueChange = { value = it },
+            onValueChangeFinished = { onChange(value) },
+            valueRange = AsudehSettings.TEXT_SCALE_MIN..AsudehSettings.TEXT_SCALE_MAX,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
+        )
+    }
+}
+
+/** «تأخیر پیش از ارسال»: خاموش، ۳، ۵ یا ۱۰ ثانیه (ROADMAP D8). */
+@Composable
+private fun SendDelayChoices(selected: Int, onSelect: (Int) -> Unit) {
+    Text(
+        stringResource(R.string.settings_send_delay),
+        Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+        style = MaterialTheme.typography.bodyLarge,
+    )
+    Text(
+        stringResource(R.string.settings_send_delay_hint),
+        Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    for (seconds in DelayedSend.CHOICES_SECONDS) {
+        val label = if (seconds == 0) {
+            stringResource(R.string.send_delay_off)
+        } else {
+            Texts.digits(stringResource(R.string.send_delay_seconds, seconds))
+        }
+        Choice(label, selected == seconds) { onSelect(seconds) }
+    }
+}
+
+/** رنگ سراسری حباب پیامک‌های فرستاده (ROADMAP E8). */
+@Composable
+private fun BubbleColorSetting(selected: Int, onPick: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(stringResource(R.string.bubble_color), style = MaterialTheme.typography.bodyLarge)
+        BubbleSwatches(
+            selected = selected,
+            defaultColor = MaterialTheme.colorScheme.primaryContainer,
+            onPick = onPick,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
+/** چگالی فهرست گفتگوها (ROADMAP E8). */
+@Composable
+private fun ListDensityToggles(settings: SettingsState, model: AsudehViewModel) {
+    Toggle(
+        stringResource(R.string.settings_compact_list),
+        stringResource(R.string.settings_compact_list_hint),
+        settings.compactList,
+        model::setCompactList,
+    )
+    Toggle(stringResource(R.string.settings_one_line_preview), null, settings.oneLinePreview, model::setOneLinePreview)
+}
+
 @Composable
 private fun Toggle(label: String, hint: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable(role = Role.Switch) { onChange(!checked) }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -265,6 +421,7 @@ private fun Link(label: String, hint: String, onClick: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
@@ -277,7 +434,8 @@ private fun Link(label: String, hint: String, onClick: () -> Unit) {
  * «قواعد من» (D45، اصل ۵، ADR-0012).
  *
  * سه چیز اینجاست: قاعده‌هایی که کاربر خودش با «این تبلیغ نیست» و «همیشه تبلیغ»
- * ساخته، قاعده‌هایی که همین‌جا دستی اضافه می‌کند (شماره یا کلیدواژه)، و
+ * ساخته، قاعده‌هایی که همین‌جا دستی اضافه می‌کند (شماره، الگوی فرستنده مثل
+ * `5000*` (ADR-0016)، یا کلیدواژه)، و
  * قاعده‌های پیش‌فرض خود آسوده که تا امروز نادیدنی بودند. همه با یک لمس
  * برگشت‌پذیرند.
  */
@@ -285,6 +443,7 @@ private fun Link(label: String, hint: String, onClick: () -> Unit) {
 fun RulesScreen(model: AsudehViewModel) {
     val senderRules by model.senderRules.collectAsState()
     val keywordRules by model.keywordRules.collectAsState()
+    val patternRules by model.senderPatternRules.collectAsState()
     val settings by model.settings.collectAsState()
     var adding by rememberSaveable { mutableStateOf(false) }
 
@@ -296,17 +455,15 @@ fun RulesScreen(model: AsudehViewModel) {
         }
 
         item { Section(stringResource(R.string.rules_mine), first = true) }
-        if (senderRules.isEmpty() && keywordRules.isEmpty()) {
-            item {
-                Text(
-                    stringResource(R.string.rules_empty),
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
+        if (senderRules.isEmpty() && patternRules.isEmpty() && keywordRules.isEmpty()) {
+            item { EmptyState(stringResource(R.string.rules_empty)) }
         }
         items(senderRules, key = { "sender-" + it.address }) { rule ->
             SenderRuleRow(rule) { model.forgetRule(rule.address) }
+            HorizontalDivider()
+        }
+        items(patternRules, key = { "pattern-" + it.prefix }) { rule ->
+            SenderPatternRuleRow(rule) { model.forgetSenderPatternRule(rule.prefix) }
             HorizontalDivider()
         }
         items(keywordRules, key = { "keyword-" + it.normalized }) { rule ->
@@ -353,9 +510,13 @@ fun RulesScreen(model: AsudehViewModel) {
     if (adding) {
         AddRuleDialog(
             onDismiss = { adding = false },
-            onAdd = { value, kind, isKeyword ->
+            onAdd = { value, kind, target ->
                 adding = false
-                if (isKeyword) model.addKeywordRule(value, kind) else model.addSenderRule(value, kind)
+                when (target) {
+                    RuleTarget.KEYWORD -> model.addKeywordRule(value, kind)
+                    RuleTarget.SENDER -> model.addSenderRule(value, kind)
+                    RuleTarget.PATTERN -> model.addSenderPatternRule(value, kind)
+                }
             },
         )
     }
@@ -367,6 +528,23 @@ private fun SenderRuleRow(rule: SenderRuleEntity, onForget: () -> Unit) {
         title = Texts.sender(rule.address),
         subtitle = stringResource(
             if (rule.kind == SenderRuleKind.ALLOW) R.string.rule_allow else R.string.rule_block,
+        ),
+        allow = rule.kind == SenderRuleKind.ALLOW,
+        onForget = onForget,
+    )
+}
+
+/** یک الگوی فرستنده، همان‌طور که کاربر نوشته (ADR-0016). */
+@Composable
+private fun SenderPatternRuleRow(rule: SenderPatternRuleEntity, onForget: () -> Unit) {
+    RuleRow(
+        title = rule.pattern,
+        subtitle = stringResource(
+            if (rule.kind == SenderRuleKind.ALLOW) {
+                R.string.rule_pattern_allow
+            } else {
+                R.string.rule_pattern_block
+            },
         ),
         allow = rule.kind == SenderRuleKind.ALLOW,
         onForget = onForget,
@@ -449,24 +627,35 @@ private fun defaultRuleHint(rule: DefaultRule): Int = when (rule) {
     DefaultRule.HIDE_SCAM -> R.string.default_rule_scam_hint
 }
 
-/** افزودن دستی یک قاعده: شماره یا کلیدواژه، در فهرست سفید یا سیاه. */
+/** قاعدهٔ تازه روی چه چیزی است، با برچسب و راهنمای هرکدام در پنجرهٔ افزودن. */
+private enum class RuleTarget(val label: Int, val input: Int, val hint: Int?) {
+    KEYWORD(R.string.rules_kind_keyword, R.string.rules_value_keyword, R.string.rules_keyword_hint),
+    SENDER(R.string.rules_kind_sender, R.string.rules_value_sender, null),
+    PATTERN(R.string.rules_kind_pattern, R.string.rules_value_pattern, R.string.rules_pattern_hint),
+}
+
+/** افزودن دستی یک قاعده: کلیدواژه، شماره یا الگوی فرستنده، در فهرست سفید یا سیاه. */
 @Composable
 private fun AddRuleDialog(
     onDismiss: () -> Unit,
-    onAdd: (value: String, kind: SenderRuleKind, isKeyword: Boolean) -> Unit,
+    onAdd: (value: String, kind: SenderRuleKind, target: RuleTarget) -> Unit,
 ) {
     var value by rememberSaveable { mutableStateOf("") }
-    var isKeyword by rememberSaveable { mutableStateOf(true) }
+    var target by rememberSaveable { mutableStateOf(RuleTarget.KEYWORD) }
     var kind by rememberSaveable { mutableStateOf(SenderRuleKind.BLOCK) }
-    val canAdd = remember(value) { value.isNotBlank() }
+    // الگوی نادرست (بدون `*` آخر، یا پیشوند کوتاه) اصلاً افزودنی نیست.
+    val canAdd = remember(value, target) {
+        value.isNotBlank() && (target != RuleTarget.PATTERN || SenderPattern.normalize(value) != null)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.rules_add_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Choice(stringResource(R.string.rules_kind_keyword), isKeyword) { isKeyword = true }
-                Choice(stringResource(R.string.rules_kind_sender), !isKeyword) { isKeyword = false }
+                for (option in RuleTarget.entries) {
+                    Choice(stringResource(option.label), target == option) { target = option }
+                }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Choice(stringResource(R.string.rules_list_allow), kind == SenderRuleKind.ALLOW) {
                     kind = SenderRuleKind.ALLOW
@@ -478,22 +667,16 @@ private fun AddRuleDialog(
                     value = value,
                     onValueChange = { value = it },
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    label = {
-                        Text(
-                            stringResource(
-                                if (isKeyword) R.string.rules_value_keyword else R.string.rules_value_sender,
-                            ),
-                        )
-                    },
+                    label = { Text(stringResource(target.input)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = if (isKeyword) KeyboardType.Text else KeyboardType.Phone,
+                        keyboardType = if (target == RuleTarget.KEYWORD) KeyboardType.Text else KeyboardType.Phone,
                         imeAction = ImeAction.Done,
                     ),
                 )
-                if (isKeyword) {
+                target.hint?.let { hint ->
                     Text(
-                        stringResource(R.string.rules_keyword_hint),
+                        stringResource(hint),
                         Modifier.padding(top = 8.dp),
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -501,7 +684,7 @@ private fun AddRuleDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onAdd(value, kind, isKeyword) }, enabled = canAdd) {
+            TextButton(onClick = { onAdd(value, kind, target) }, enabled = canAdd) {
                 Text(stringResource(R.string.rules_add_confirm))
             }
         },

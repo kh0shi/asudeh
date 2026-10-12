@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
+import androidx.room.withTransaction
+import ir.asudehapp.sms.classifier.BankTransaction
+import ir.asudehapp.sms.classifier.BankTransactionParser
 import ir.asudehapp.sms.classifier.Classifier
 import ir.asudehapp.sms.classifier.CompiledRulePack
 import ir.asudehapp.sms.classifier.Router
@@ -16,11 +19,16 @@ import ir.asudehapp.sms.model.Confidence
 import ir.asudehapp.sms.model.DefaultRule
 import ir.asudehapp.sms.model.DefaultRules
 import ir.asudehapp.sms.model.Folder
+import ir.asudehapp.sms.model.InboxFilter
 import ir.asudehapp.sms.model.MessageInput
 import ir.asudehapp.sms.model.Origin
+import ir.asudehapp.sms.model.QuickReplies
 import ir.asudehapp.sms.model.ReasonCode
+import ir.asudehapp.sms.model.SearchScope
+import ir.asudehapp.sms.model.SenderPattern
 import ir.asudehapp.sms.model.UserRules
 import ir.asudehapp.sms.persian.KeywordMatch
+import ir.asudehapp.sms.persian.MonthRange
 import ir.asudehapp.sms.persian.SearchText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -87,9 +95,13 @@ class AsudehRepository(
     private val dao: MessageDao get() = indexDatabase.messages()
     private val prefDao: ThreadPrefDao get() = indexDatabase.threadPrefs()
     private val trashDao: TrashDao get() = indexDatabase.trash()
+    private val starredDao: StarredDao get() = indexDatabase.starred()
+    private val reminderDao: ReminderDao get() = indexDatabase.reminders()
     private val scheduleDao: ScheduledMessageDao get() = indexDatabase.scheduled()
     private val ruleDao: SenderRuleDao get() = rulesDatabase.senderRules()
     private val keywordDao: KeywordRuleDao get() = rulesDatabase.keywordRules()
+    private val patternDao: SenderPatternRuleDao get() = rulesDatabase.senderPatternRules()
+    private val quickReplyDao: QuickReplyDao get() = rulesDatabase.quickReplies()
 
     val index: MessageIndex get() = RoomMessageIndex(dao, rules.pack.version)
 
@@ -112,6 +124,14 @@ class AsudehRepository(
             dao.pagingSource(folder)
         }.flow
 
+    /** [pagedThreads] با تراشهٔ فیلتر صندوق (ROADMAP D5)؛ `ALL` همان فهرست کامل است. */
+    fun pagedThreads(folder: Folder, filter: InboxFilter): Flow<PagingData<ThreadSummary>> {
+        val categories = filter.categories?.map { it.name } ?: return pagedThreads(folder)
+        return Pager(PagingConfig(pageSize = PAGE_SIZE, prefetchDistance = PAGE_SIZE, enablePlaceholders = true)) {
+            dao.filteredPagingSource(folder, categories)
+        }.flow
+    }
+
     /** همان [archivedThreads]، صفحه‌به‌صفحه. */
     fun pagedArchivedThreads(): Flow<PagingData<ThreadSummary>> =
         Pager(PagingConfig(pageSize = PAGE_SIZE, prefetchDistance = PAGE_SIZE, enablePlaceholders = true)) {
@@ -126,18 +146,29 @@ class AsudehRepository(
 
     suspend fun countNow(folder: Folder): Int = dao.count(folder)
 
+    /** فرستنده‌های یک پوشه، تازه‌ترین اول (ROADMAP E5). */
+    fun senders(folder: Folder): Flow<List<FolderSender>> = dao.observeSenders(folder)
+
     fun userRules(): Flow<UserRules> =
-        combine(ruleDao.observeAll(), keywordDao.observeAll(), settings.changes()) { senders, keywords, _ ->
-            buildUserRules(senders, keywords)
+        combine(
+            ruleDao.observeAll(),
+            keywordDao.observeAll(),
+            patternDao.observeAll(),
+            settings.changes(),
+        ) { senders, keywords, patterns, _ ->
+            buildUserRules(senders, keywords, patterns)
         }
 
-    suspend fun currentUserRules(): UserRules = buildUserRules(ruleDao.all(), keywordDao.all())
+    suspend fun currentUserRules(): UserRules = buildUserRules(ruleDao.all(), keywordDao.all(), patternDao.all())
 
     /** قواعد کاربر، برای صفحهٔ «قواعد من» (D45، اصل ۵). */
     fun senderRules(): Flow<List<SenderRuleEntity>> = ruleDao.observeAll()
 
     /** کلیدواژه‌های کاربر، برای صفحهٔ «قواعد من» (ADR-0012). */
     fun keywordRules(): Flow<List<KeywordRuleEntity>> = keywordDao.observeAll()
+
+    /** الگوهای فرستندهٔ کاربر، برای صفحهٔ «قواعد من» (ADR-0016). */
+    fun senderPatternRules(): Flow<List<SenderPatternRuleEntity>> = patternDao.observeAll()
 
     /**
      * قواعد کاربر و قاعده‌های پیش‌فرضِ خاموش‌نشده، یک‌جا. `Router` فرقی بین این
@@ -146,6 +177,7 @@ class AsudehRepository(
     private fun buildUserRules(
         senders: List<SenderRuleEntity>,
         keywords: List<KeywordRuleEntity>,
+        patterns: List<SenderPatternRuleEntity>,
     ): UserRules {
         val offKeywords = settings.disabledDefaultKeywords
         val defaultAllow = DefaultRules.ALLOW_KEYWORDS
@@ -162,6 +194,8 @@ class AsudehRepository(
             disabledDefaults = settings.disabledDefaultRules.mapNotNullTo(mutableSetOf()) { name ->
                 runCatching { DefaultRule.valueOf(name) }.getOrNull()
             },
+            allowSenderPatterns = patterns.filter { it.kind == SenderRuleKind.ALLOW }.mapTo(mutableSetOf()) { it.pattern },
+            blockSenderPatterns = patterns.filter { it.kind == SenderRuleKind.BLOCK }.mapTo(mutableSetOf()) { it.pattern },
         )
     }
 
@@ -187,6 +221,62 @@ class AsudehRepository(
         keywordDao.remove(normalized)
     }
 
+    /**
+     * افزودن یک الگوی فرستنده، مثل `5000*` (ADR-0016). خروجی `false` یعنی الگو
+     * پذیرفتنی نیست (`SenderPattern.normalize`). مثل کلیدواژه، فقط روی پیامک‌های
+     * بعدی اثر دارد و هیچ پیامکی را جابه‌جا نمی‌کند.
+     */
+    suspend fun addSenderPatternRule(pattern: String, kind: SenderRuleKind): Boolean {
+        val prefix = SenderPattern.normalize(pattern) ?: return false
+        patternDao.put(
+            SenderPatternRuleEntity(
+                prefix = prefix,
+                pattern = pattern.trim(),
+                kind = kind,
+                createdAt = System.currentTimeMillis(),
+            ),
+        )
+        return true
+    }
+
+    suspend fun forgetSenderPatternRule(prefix: String) {
+        patternDao.remove(prefix)
+    }
+
+    /**
+     * تراکنش‌هایی که از پیامک‌های بانکی همین ایندکس خوانده می‌شوند (ADR-0018).
+     * هر بار از نو و فقط در حافظه محاسبه می‌شود؛ هیچ پیامکی عوض یا جابه‌جا
+     * نمی‌شود و نتیجه جایی ذخیره نمی‌شود. پیامکی که قالبش را نمی‌شناسیم فقط
+     * در فهرست نیست.
+     */
+    suspend fun bankTransactions(): List<BankEntry> = withContext(Dispatchers.Default) {
+        val parser = BankTransactionParser(rules)
+        dao.bankMessages().mapNotNull { message ->
+            parser.parse(message.address, message.body, message.dateReceived, message.providerId)
+                ?.let { BankEntry(it, message.threadId, message.folder) }
+        }
+    }
+
+    /** پاسخ‌های آماده‌ای که خود کاربر نوشته، به ترتیب خودش (ADR-0017). */
+    fun quickReplies(): Flow<List<String>> = quickReplyDao.observeAll().map { rows -> rows.map { it.body } }
+
+    suspend fun currentQuickReplies(): List<String> = quickReplyDao.all().map { it.body }
+
+    /**
+     * عوض کردن فهرست پاسخ‌های آماده با [change] (یکی از توابع `QuickReplies`).
+     * خواندن و نوشتن در یک تراکنش است، تا دو لمس پشت‌سرهم همدیگر را پاک نکنند؛
+     * و خروجی پیش از نوشتن دوباره تمیز و محدود می‌شود (`QuickReplies.sanitize`).
+     */
+    suspend fun updateQuickReplies(change: (List<String>) -> List<String>) {
+        rulesDatabase.withTransaction {
+            val current = quickReplyDao.all().map { it.body }
+            val next = QuickReplies.sanitize(change(current))
+            if (next == current) return@withTransaction
+            quickReplyDao.clear()
+            quickReplyDao.putAll(next.mapIndexed { index, body -> QuickReplyEntity(body, index) })
+        }
+    }
+
     /** افزودن دستی یک سرشماره به فهرست سفید یا سیاه، از صفحهٔ «قواعد من». */
     suspend fun addSenderRule(address: String, kind: SenderRuleKind): Boolean {
         val normalized = Addresses.normalize(address.trim())
@@ -195,10 +285,12 @@ class AsudehRepository(
         return true
     }
 
-    suspend fun markThreadRead(threadId: Long, folder: Folder) {
+    /** پیام‌هایی را که تازه خوانده شدند برمی‌گرداند، برای گزارش خوانده‌شدن MMS (ADR-0009). */
+    suspend fun markThreadRead(threadId: Long, folder: Folder): List<MessageKey> {
         val keys = dao.unreadInThread(threadId, folder)
         dao.markThreadRead(threadId, folder)
         store.markRead(keys, read = true)
+        return keys
     }
 
     /** «همه خوانده شد» در `PromoFolder` (D45). */
@@ -220,69 +312,66 @@ class AsudehRepository(
         }
     }
 
-    suspend fun setPinned(threadId: Long, pinned: Boolean) {
-        val current = prefDao.get(threadId)
-        savePref(
-            threadId,
-            pinned = pinned,
-            draft = current?.draft.orEmpty(),
-            muted = current?.muted ?: false,
-            archived = current?.archived ?: false,
-        )
-    }
+    suspend fun setPinned(threadId: Long, pinned: Boolean) = updatePref(threadId) { it.copy(pinned = pinned) }
 
     suspend fun draft(threadId: Long): String = prefDao.get(threadId)?.draft.orEmpty()
 
     suspend fun isPinned(threadId: Long): Boolean = prefDao.get(threadId)?.pinned ?: false
 
     /** بی‌صدا کردن یک گفتگو: پیامک‌های تازه‌اش هیچ اعلانی نمی‌گیرند، ولی جایی پنهان نمی‌شوند. */
-    suspend fun setMuted(threadId: Long, muted: Boolean) {
-        val current = prefDao.get(threadId)
-        savePref(
-            threadId,
-            pinned = current?.pinned ?: false,
-            draft = current?.draft.orEmpty(),
-            muted = muted,
-            archived = current?.archived ?: false,
-        )
-    }
+    suspend fun setMuted(threadId: Long, muted: Boolean) = updatePref(threadId) { it.copy(muted = muted) }
 
     suspend fun isMuted(threadId: Long): Boolean = prefDao.get(threadId)?.muted ?: false
 
     /** بایگانی: گفتگو از فهرست پوشه‌اش برداشته می‌شود، ولی جایی حذف نمی‌شود. */
-    suspend fun setArchived(threadId: Long, archived: Boolean) {
-        val current = prefDao.get(threadId)
-        savePref(
-            threadId,
-            pinned = current?.pinned ?: false,
-            draft = current?.draft.orEmpty(),
-            muted = current?.muted ?: false,
-            archived = archived,
-        )
-    }
+    suspend fun setArchived(threadId: Long, archived: Boolean) = updatePref(threadId) { it.copy(archived = archived) }
 
     suspend fun isArchived(threadId: Long): Boolean = prefDao.get(threadId)?.archived ?: false
 
     /** پیش‌نویس گفتگو (D53). متن خالی پیش‌نویس را برمی‌دارد. */
     suspend fun saveDraft(threadId: Long, text: String) {
-        if (threadId <= 0) return
-        val current = prefDao.get(threadId)
-        if ((current?.draft ?: "") == text) return
-        savePref(
-            threadId,
-            pinned = current?.pinned ?: false,
-            draft = text,
-            muted = current?.muted ?: false,
-            archived = current?.archived ?: false,
-        )
+        if (threadId <= 0 || draft(threadId) == text) return
+        updatePref(threadId) { it.copy(draft = text) }
     }
 
-    private suspend fun savePref(threadId: Long, pinned: Boolean, draft: String, muted: Boolean, archived: Boolean) {
-        if (!pinned && draft.isEmpty() && !muted && !archived) {
-            prefDao.remove(threadId)
-        } else {
-            prefDao.put(ThreadPrefEntity(threadId, pinned, draft, System.currentTimeMillis(), muted, archived))
-        }
+    /**
+     * سیم‌کارتی که این گفتگو آخرین بار با آن فرستاده شد (ROADMAP E7)؛ جعبهٔ
+     * نوشتن همان را پیش‌فرض می‌گیرد. منفی یعنی چیزی ذخیره نشده است.
+     */
+    suspend fun lastSendSim(threadId: Long): Int = prefDao.get(threadId)?.subId ?: -1
+
+    suspend fun rememberSendSim(threadId: Long, subId: Int) {
+        if (threadId <= 0 || subId < 0) return
+        updatePref(threadId) { it.copy(subId = subId) }
+    }
+
+    /** رنگ حباب همین گفتگو (ROADMAP E8)؛ منفی یعنی رنگ سراسری. */
+    suspend fun bubbleColor(threadId: Long): Int = prefDao.get(threadId)?.bubbleColor ?: -1
+
+    suspend fun setBubbleColor(threadId: Long, index: Int) {
+        if (threadId <= 0) return
+        updatePref(threadId) { it.copy(bubbleColor = index.coerceAtLeast(-1)) }
+    }
+
+    /** نام گفتگوی گروهی (PARITY §ب-۸)؛ خالی یعنی نام طرف‌ها. */
+    suspend fun threadTitle(threadId: Long): String = prefDao.get(threadId)?.title.orEmpty()
+
+    suspend fun setThreadTitle(threadId: Long, title: String) {
+        if (threadId <= 0) return
+        updatePref(threadId) { it.copy(title = title.trim().take(MAX_TITLE)) }
+    }
+
+    /** گفتگوهای نام‌دار با طرف‌هایشان، برای پشتیبان؛ شناسهٔ گفتگو در گوشی دیگر فرق دارد. */
+    suspend fun titledThreads(): List<Pair<List<String>, String>> = prefDao.titled().mapNotNull { pref ->
+        val last = dao.latestInThread(pref.threadId) ?: return@mapNotNull null
+        last.participants to pref.title
+    }
+
+    /** ردیفی که همه‌اش پیش‌فرض است نگه داشته نمی‌شود. */
+    private suspend fun updatePref(threadId: Long, change: (ThreadPrefEntity) -> ThreadPrefEntity) {
+        val current = prefDao.get(threadId) ?: ThreadPrefEntity(threadId, pinned = false, draft = "", updatedAt = 0)
+        val next = change(current).copy(updatedAt = System.currentTimeMillis())
+        if (next.isDefault) prefDao.remove(threadId) else prefDao.put(next)
     }
 
     /**
@@ -294,8 +383,35 @@ class AsudehRepository(
         return runCatching { dao.search(match, limit) }.getOrDefault(emptyList())
     }
 
+    /**
+     * جستجو با دامنه (ROADMAP E6). متن فقط از `SearchText.ftsQuery` به `MATCH`
+     * می‌رسد؛ دامنه پارامتر جداست. بدون متن، فقط دامنهٔ محدودشده نتیجه دارد.
+     */
+    suspend fun search(query: String, scope: SearchScope, limit: Int = SEARCH_LIMIT): List<MessageEntity> {
+        val match = SearchText.ftsQuery(query)
+        if (match == null && !scope.narrowed) return emptyList()
+        return runCatching {
+            if (match != null) {
+                dao.searchScoped(
+                    match, scope.threadId, scope.senderKey, scope.onlyAttachments, scope.onlyHidden,
+                    scope.categories, limit,
+                )
+            } else {
+                dao.filterScoped(
+                    scope.threadId, scope.senderKey, scope.onlyAttachments, scope.onlyHidden, scope.categories, limit,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
     /** شمار پیامک‌های پنهان‌شده از [since]، برای `Digest` (D40). */
     suspend fun hiddenSince(since: Long): HiddenCount = dao.hiddenSince(since)
+
+    /**
+     * «آمار آرامش» (ADR-0019): شمار پیامک‌هایی که همین حالا پنهان‌اند و در
+     * [range] رسیده‌اند. در لحظه شمرده می‌شود و جایی ذخیره نمی‌شود.
+     */
+    suspend fun hiddenIn(range: MonthRange): HiddenCount = dao.hiddenBetween(range.start, range.endExclusive)
 
     /** متن جستجوی پیامک‌هایی که پیش از نسخهٔ ۲ ایندکس شده بودند. */
     private suspend fun backfillSearchText() {
@@ -399,9 +515,11 @@ class AsudehRepository(
      * 4. پیامک‌هایی که طبقه‌بندی‌شان در زمان دریافت تمام نشده بود، دوباره
      *    طبقه‌بندی می‌شوند؛ این هم آن‌ها را جابه‌جا نمی‌کند (D23).
      *
-     * خروجی، تعداد پیامک‌هایی است که تازه به ایندکس اضافه شده‌اند.
+     * خروجی، تعداد پیامک‌هایی است که تازه به ایندکس اضافه شده‌اند. [onProgress]
+     * بعد از هر تکه صدا زده می‌شود (D48). هر تکه پیش از تکهٔ بعد نوشته می‌شود،
+     * پس اگر اپ وسط کار بسته شود، اجرای بعدی از همان‌جا ادامه می‌دهد (ADR-0015).
      */
-    suspend fun sync(): Int = withContext(Dispatchers.Default) {
+    suspend fun sync(onProgress: (SyncProgress) -> Unit = {}): Int = withContext(Dispatchers.Default) {
         backfillSearchText()
         retryUnsaved()
 
@@ -409,6 +527,9 @@ class AsudehRepository(
         val indexed = dao.providerIds(MessageEntity.KIND_SMS)
         val plan = SyncPlan.of(indexed, store.readIds())
         val origin = if (plan.firstRun) Origin.SWEEP else Origin.EXTERNAL
+        val mmsPlan = mmsPlan()
+        val total = plan.missing.size + (mmsPlan?.missing?.size ?: 0)
+        onProgress(SyncProgress(0, total))
 
         val userRules = currentUserRules()
         var added = 0
@@ -416,14 +537,24 @@ class AsudehRepository(
             val entities = store.readByIds(chunk).map { sms -> sms.toEntity(userRules, origin) }
             dao.insertMissing(entities)
             added += entities.size
+            onProgress(SyncProgress(added, total))
         }
         for (chunk in plan.vanished.chunked(SYNC_CHUNK)) {
             dao.deleteAll(MessageEntity.KIND_SMS, chunk)
         }
 
-        added += syncMms(userRules, origin)
+        if (mmsPlan != null) {
+            added += syncMms(mmsPlan, userRules, origin) { mmsAdded -> onProgress(SyncProgress(added + mmsAdded, total)) }
+        }
         reclassifyPending(userRules)
         added
+    }
+
+    /** مقایسهٔ ایندکس MMS با provider؛ اگر provider MMS خوانده نشد `null`. */
+    private suspend fun mmsPlan(): SyncPlan? {
+        val indexed = dao.providerIds(MessageEntity.KIND_MMS)
+        val providerIds = runCatching { mms.readIds() }.getOrNull() ?: return null
+        return SyncPlan.of(indexed, providerIds)
     }
 
     /**
@@ -431,10 +562,12 @@ class AsudehRepository(
      * MMSی که فقط اعلانش بود و حالا دریافت شده (مثلاً با اپ دیگری)، به‌روز
      * می‌شود.
      */
-    private suspend fun syncMms(userRules: UserRules, sweepOrigin: Origin): Int {
-        val indexed = dao.providerIds(MessageEntity.KIND_MMS)
-        val providerIds = runCatching { mms.readIds() }.getOrNull() ?: return 0
-        val plan = SyncPlan.of(indexed, providerIds)
+    private suspend fun syncMms(
+        plan: SyncPlan,
+        userRules: UserRules,
+        sweepOrigin: Origin,
+        onAdded: (Int) -> Unit,
+    ): Int {
         val pending = dao.pendingDownloads().filter { it.providerId > 0 }
         if (plan.missing.isEmpty() && plan.vanished.isEmpty() && pending.isEmpty()) return 0
 
@@ -446,6 +579,7 @@ class AsudehRepository(
             val entities = mms.readByIds(chunk, members).map { it.toEntity(userRules, origin) }
             dao.insertMissing(entities)
             added += entities.size
+            onAdded(added)
         }
         for (chunk in plan.vanished.chunked(SYNC_CHUNK)) {
             dao.deleteAll(MessageEntity.KIND_MMS, chunk)
@@ -757,6 +891,31 @@ class AsudehRepository(
 
     // ——— حذف، با سطل بازیافت (ADR-0010) ———
 
+    // ——— نشان‌ها (ROADMAP D6) ———
+
+    fun starredMessages(): Flow<List<MessageEntity>> = starredDao.observeStarred()
+
+    fun starredKeys(): Flow<Set<MessageKey>> =
+        starredDao.observeAll().map { rows -> rows.map { MessageKey(it.kind, it.providerId) }.toSet() }
+
+    suspend fun setStarred(key: MessageKey, starred: Boolean) {
+        if (starred) {
+            starredDao.put(listOf(StarredMessageEntity(key.kind, key.providerId, System.currentTimeMillis())))
+        } else {
+            starredDao.remove(key.kind, key.providerId)
+        }
+    }
+
+    /** برای پشتیبان: شناسه‌های نشان‌دار یک نوع پیام. */
+    suspend fun starredIds(kind: String): Set<Long> = starredDao.providerIds(kind).toSet()
+
+    /** پس از بازگردانی پشتیبان، نشان پیام‌های تازه‌نوشته‌شده برمی‌گردد. */
+    suspend fun restoreStars(kind: String, providerIds: Collection<Long>) {
+        if (providerIds.isEmpty()) return
+        val now = System.currentTimeMillis()
+        starredDao.put(providerIds.map { StarredMessageEntity(kind, it, now) })
+    }
+
     fun trash(): Flow<List<TrashedMessageEntity>> = trashDao.observeAll()
 
     fun trashCount(): Flow<Int> = trashDao.observeCount()
@@ -909,6 +1068,23 @@ class AsudehRepository(
 
     suspend fun nextScheduledAfter(now: Long): Long? = scheduleDao.nextAfter(now)
 
+    /** شمار پیامک‌های یک گفتگو در ایندکس؛ صفر یعنی گفتگو خالی شده است. */
+    suspend fun threadMessageCount(threadId: Long): Int = dao.countInThread(threadId)
+
+    // ——— «یادم بینداز» (ROADMAP E1) ———
+
+    suspend fun addReminder(message: MessageEntity, at: Long): Long = reminderDao.insert(
+        ReminderEntity(kind = message.kind, providerId = message.providerId, threadId = message.threadId, remindAt = at),
+    )
+
+    suspend fun dueReminders(now: Long): List<ReminderEntity> = reminderDao.due(now)
+
+    suspend fun nextReminderAfter(now: Long): Long? = reminderDao.nextAfter(now)
+
+    suspend fun removeReminder(id: Long) = reminderDao.remove(id)
+
+    fun remindersFor(threadId: Long): Flow<List<ReminderEntity>> = reminderDao.observeForThread(threadId)
+
     suspend fun markScheduleMissed(id: Long) = scheduleDao.setState(id, ScheduleState.MISSED)
 
     /** لغو یا برداشتن یک پیامک زمان‌بندی‌شده. متن به پیش‌نویس برمی‌گردد. */
@@ -918,6 +1094,9 @@ class AsudehRepository(
         const val SYNC_CHUNK = 500
         const val SEARCH_LIMIT = 200
         const val PAGE_SIZE = 30
+
+        /** نام گفتگو کوتاه است؛ متن بلندتر بریده می‌شود، نه رد. */
+        const val MAX_TITLE = 60
     }
 }
 
@@ -938,4 +1117,5 @@ private fun MessageEntity.toTrashed(deletedAt: Long): TrashedMessageEntity = Tra
     deletedAt = deletedAt,
 )
 
-
+/** یک تراکنش، با گفتگویی که پیامکش در آن است؛ برای باز کردن گفتگو از خلاصه (ADR-0018). */
+data class BankEntry(val transaction: BankTransaction, val threadId: Long, val folder: Folder)

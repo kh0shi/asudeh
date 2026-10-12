@@ -53,8 +53,15 @@ interface MessageDao {
                ts.attachments AS attachments,
                COALESCE(p.pinned, 0) AS pinned,
                COALESCE(p.draft, '') AS draft,
+               COALESCE(p.title, '') AS title,
                COALESCE(p.muted, 0) AS muted,
-               COALESCE(p.archived, 0) AS archived
+               COALESCE(p.archived, 0) AS archived,
+               COALESCE(
+                   (SELECT c.category FROM message c
+                     WHERE c.threadId = ts.threadId AND c.folder = ts.folder
+                     ORDER BY c.dateReceived DESC LIMIT 1),
+                   'UNKNOWN'
+               ) AS category
           FROM thread_summary ts
           LEFT JOIN thread_pref p ON p.threadId = ts.threadId
          WHERE ts.folder = :folder
@@ -83,8 +90,15 @@ interface MessageDao {
                ts.attachments AS attachments,
                COALESCE(p.pinned, 0) AS pinned,
                COALESCE(p.draft, '') AS draft,
+               COALESCE(p.title, '') AS title,
                COALESCE(p.muted, 0) AS muted,
-               COALESCE(p.archived, 0) AS archived
+               COALESCE(p.archived, 0) AS archived,
+               COALESCE(
+                   (SELECT c.category FROM message c
+                     WHERE c.threadId = ts.threadId AND c.folder = ts.folder
+                     ORDER BY c.dateReceived DESC LIMIT 1),
+                   'UNKNOWN'
+               ) AS category
           FROM thread_summary ts
           LEFT JOIN thread_pref p ON p.threadId = ts.threadId
          WHERE ts.folder = :folder
@@ -93,6 +107,48 @@ interface MessageDao {
         """,
     )
     fun pagingSource(folder: Folder): PagingSource<Int, ThreadSummary>
+
+    /**
+     * همان [pagingSource] با تراشهٔ فیلتر صندوق (ROADMAP D5): فقط گفتگوهایی که
+     * دست‌کم یک پیامک این پوشه با یکی از [categories] دارند. زیرپرس‌وجو همبسته
+     * نیست و یک بار برای کل فهرست اجرا می‌شود، نه در هر ردیف؛ پس هدف
+     * `thread_summary` برای ۱۰ هزار گفتگو سر جایش می‌ماند.
+     */
+    @Query(
+        """
+        SELECT ts.threadId AS threadId,
+               ts.folder AS folder,
+               ts.address AS address,
+               ts.snippet AS snippet,
+               ts.lastDate AS lastDate,
+               ts.unread AS unread,
+               ts.total AS total,
+               ts.hasRisk AS hasRisk,
+               ts.recipients AS recipients,
+               ts.attachments AS attachments,
+               COALESCE(p.pinned, 0) AS pinned,
+               COALESCE(p.draft, '') AS draft,
+               COALESCE(p.title, '') AS title,
+               COALESCE(p.muted, 0) AS muted,
+               COALESCE(p.archived, 0) AS archived,
+               COALESCE(
+                   (SELECT c.category FROM message c
+                     WHERE c.threadId = ts.threadId AND c.folder = ts.folder
+                     ORDER BY c.dateReceived DESC LIMIT 1),
+                   'UNKNOWN'
+               ) AS category
+          FROM thread_summary ts
+          LEFT JOIN thread_pref p ON p.threadId = ts.threadId
+         WHERE ts.folder = :folder
+           AND COALESCE(p.archived, 0) = 0
+           AND ts.threadId IN (
+               SELECT m.threadId FROM message m
+                WHERE m.folder = :folder AND m.category IN (:categories)
+           )
+         ORDER BY pinned DESC, lastDate DESC
+        """,
+    )
+    fun filteredPagingSource(folder: Folder, categories: List<String>): PagingSource<Int, ThreadSummary>
 
     /**
      * گفتگوهای بایگانی‌شده، از هر پوشه‌ای که باشند (PARITY §الف). برخلاف
@@ -116,8 +172,15 @@ interface MessageDao {
                ts.attachments AS attachments,
                COALESCE(p.pinned, 0) AS pinned,
                COALESCE(p.draft, '') AS draft,
+               COALESCE(p.title, '') AS title,
                COALESCE(p.muted, 0) AS muted,
-               p.archived AS archived
+               p.archived AS archived,
+               COALESCE(
+                   (SELECT c.category FROM message c
+                     WHERE c.threadId = ts.threadId AND c.folder = ts.folder
+                     ORDER BY c.dateReceived DESC LIMIT 1),
+                   'UNKNOWN'
+               ) AS category
           FROM thread_summary ts
           JOIN thread_pref p ON p.threadId = ts.threadId
          WHERE p.archived = 1
@@ -143,8 +206,15 @@ interface MessageDao {
                ts.attachments AS attachments,
                COALESCE(p.pinned, 0) AS pinned,
                COALESCE(p.draft, '') AS draft,
+               COALESCE(p.title, '') AS title,
                COALESCE(p.muted, 0) AS muted,
-               p.archived AS archived
+               p.archived AS archived,
+               COALESCE(
+                   (SELECT c.category FROM message c
+                     WHERE c.threadId = ts.threadId AND c.folder = ts.folder
+                     ORDER BY c.dateReceived DESC LIMIT 1),
+                   'UNKNOWN'
+               ) AS category
           FROM thread_summary ts
           JOIN thread_pref p ON p.threadId = ts.threadId
          WHERE p.archived = 1
@@ -154,6 +224,26 @@ interface MessageDao {
         """,
     )
     fun archivedPagingSource(): PagingSource<Int, ThreadSummary>
+
+    /**
+     * فرستنده‌های یک پوشه با شمار پیامک‌هایشان (E5). ستون‌های بی‌تجمیع
+     * (`address`، `threadId`) در SQLite از همان ردیفِ `MAX(dateReceived)` می‌آیند.
+     */
+    @Query(
+        """
+        SELECT address, threadId, COUNT(*) AS total,
+               SUM(CASE WHEN read = 0 THEN 1 ELSE 0 END) AS unread,
+               MAX(dateReceived) AS lastDate
+          FROM message
+         WHERE folder = :folder
+         GROUP BY normalizedAddress
+         ORDER BY lastDate DESC
+        """,
+    )
+    fun observeSenders(folder: Folder): Flow<List<FolderSender>>
+
+    @Query("SELECT COUNT(*) FROM message WHERE threadId = :threadId")
+    suspend fun countInThread(threadId: Long): Int
 
     /** همهٔ پیامک‌های یک گفتگو، از همهٔ پوشه‌ها، برای نمایش `HiddenRun` (D43). */
     @Query("SELECT * FROM message WHERE threadId = :threadId ORDER BY dateReceived ASC")
@@ -195,6 +285,9 @@ interface MessageDao {
     )
     suspend fun lastIncoming(threadId: Long, folder: Folder): MessageEntity?
 
+    @Query("SELECT * FROM message WHERE threadId = :threadId ORDER BY dateReceived DESC LIMIT 1")
+    suspend fun latestInThread(threadId: Long): MessageEntity?
+
     @Query("UPDATE message SET read = :read WHERE kind = :kind AND providerId = :providerId")
     suspend fun setRead(kind: String, providerId: Long, read: Boolean)
 
@@ -212,6 +305,31 @@ interface MessageDao {
         """,
     )
     suspend fun search(query: String, limit: Int): List<MessageEntity>
+
+    /** جستجو با دامنه (E6)؛ SQL در [SearchSql]. */
+    @Query(SearchSql.SCOPED_MATCH)
+    @Suppress("LongParameterList")
+    suspend fun searchScoped(
+        query: String,
+        threadId: Long,
+        sender: String,
+        onlyAttachments: Boolean,
+        onlyHidden: Boolean,
+        categories: String,
+        limit: Int,
+    ): List<MessageEntity>
+
+    /** همان دامنه، بدون متن. */
+    @Query(SearchSql.SCOPED_ONLY)
+    @Suppress("LongParameterList")
+    suspend fun filterScoped(
+        threadId: Long,
+        sender: String,
+        onlyAttachments: Boolean,
+        onlyHidden: Boolean,
+        categories: String,
+        limit: Int,
+    ): List<MessageEntity>
 
     /** ایندکس‌های نسخهٔ ۱ متن جستجو نداشتند؛ این‌ها در همگام‌سازی پر می‌شوند. */
     @Query("SELECT * FROM message WHERE searchText = '' AND (body != '' OR address != '') LIMIT :limit")
@@ -231,6 +349,22 @@ interface MessageDao {
         """,
     )
     suspend fun hiddenSince(since: Long): HiddenCount
+
+    /**
+     * پیامک‌های دریافتی که **همین حالا** در پوشهٔ تبلیغات یا مشکوک‌اند و در
+     * بازهٔ [start] تا پیش از [end] رسیده‌اند، برای «آمار آرامش» (ADR-0019).
+     * `origin` مهم نیست؛ فقط شمارش، و از روی آن چیزی نوشته نمی‌شود.
+     */
+    @Query(
+        """
+        SELECT COALESCE(SUM(CASE WHEN folder = 'PROMO' THEN 1 ELSE 0 END), 0) AS promo,
+               COALESCE(SUM(CASE WHEN folder = 'SCAM' THEN 1 ELSE 0 END), 0) AS scam
+          FROM message
+         WHERE folder IN ('PROMO', 'SCAM') AND outgoing = 0
+           AND dateReceived >= :start AND dateReceived < :end
+        """,
+    )
+    suspend fun hiddenBetween(start: Long, end: Long): HiddenCount
 
     @Query("UPDATE message SET folder = :folder, suggestMove = 0 WHERE kind = :kind AND providerId = :providerId")
     suspend fun moveMessage(kind: String, providerId: Long, folder: Folder)
@@ -315,6 +449,13 @@ interface MessageDao {
     @Query("SELECT * FROM message WHERE normalizedAddress = :normalizedAddress")
     suspend fun messagesFrom(normalizedAddress: String): List<MessageEntity>
 
+    /**
+     * پیامک‌های دریافتی که `BANK` طبقه‌بندی شده‌اند، برای «خلاصهٔ تراکنش‌های
+     * بانکی» (ADR-0018). فقط خواندن؛ چیزی از روی خروجی این کوئری نوشته نمی‌شود.
+     */
+    @Query("SELECT * FROM message WHERE category = 'BANK' AND outgoing = 0 AND kind = 'SMS' ORDER BY dateReceived DESC")
+    suspend fun bankMessages(): List<MessageEntity>
+
     @Query("SELECT providerId FROM message WHERE kind = :kind AND folder = :folder AND providerId > 0")
     suspend fun providerIdsInFolder(kind: String, folder: Folder): List<Long>
 
@@ -370,6 +511,10 @@ interface ThreadPrefDao {
 
     @Query("DELETE FROM thread_pref WHERE threadId = :threadId")
     suspend fun remove(threadId: Long)
+
+    /** گفتگوهای نام‌دار، برای پشتیبان (ROADMAP E9). */
+    @Query("SELECT * FROM thread_pref WHERE title != ''")
+    suspend fun titled(): List<ThreadPrefEntity>
 }
 
 @Dao
@@ -403,6 +548,44 @@ interface KeywordRuleDao {
 
     @Query("DELETE FROM keyword_rule WHERE normalized = :normalized")
     suspend fun remove(normalized: String)
+}
+
+/** الگوهای فرستندهٔ «قواعد من» (ADR-0016). */
+@Dao
+interface SenderPatternRuleDao {
+
+    @Query("SELECT * FROM sender_pattern_rule ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<SenderPatternRuleEntity>>
+
+    @Query("SELECT * FROM sender_pattern_rule")
+    suspend fun all(): List<SenderPatternRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(rule: SenderPatternRuleEntity)
+
+    @Query("DELETE FROM sender_pattern_rule WHERE prefix = :prefix")
+    suspend fun remove(prefix: String)
+}
+
+/**
+ * پاسخ‌های آمادهٔ کاربر (ADR-0017). فهرست همیشه یک‌جا و در یک تراکنش عوض
+ * می‌شود (`AsudehRepository.updateQuickReplies`)، چون بیست ردیف بیشتر نیست و
+ * ترتیبش هم جزو داده است.
+ */
+@Dao
+interface QuickReplyDao {
+
+    @Query("SELECT * FROM quick_reply ORDER BY position")
+    fun observeAll(): Flow<List<QuickReplyEntity>>
+
+    @Query("SELECT * FROM quick_reply ORDER BY position")
+    suspend fun all(): List<QuickReplyEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putAll(replies: List<QuickReplyEntity>)
+
+    @Query("DELETE FROM quick_reply")
+    suspend fun clear()
 }
 
 /**
@@ -468,4 +651,51 @@ interface ScheduledMessageDao {
 
     @Query("DELETE FROM scheduled_message WHERE id = :id")
     suspend fun remove(id: Long)
+}
+
+/** نشان‌ها (ROADMAP D6). */
+@Dao
+interface StarredDao {
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(rows: List<StarredMessageEntity>)
+
+    @Query("DELETE FROM starred_message WHERE kind = :kind AND providerId = :providerId")
+    suspend fun remove(kind: String, providerId: Long)
+
+    /** پیامک‌های نشان‌دار، تازه‌ترین نشان اول؛ نشانِ پیامک حذف‌شده دیده نمی‌شود. */
+    @Query(
+        """
+        SELECT m.* FROM message m
+          JOIN starred_message s ON s.kind = m.kind AND s.providerId = m.providerId
+         ORDER BY s.starredAt DESC
+        """,
+    )
+    fun observeStarred(): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM starred_message")
+    fun observeAll(): Flow<List<StarredMessageEntity>>
+
+    @Query("SELECT providerId FROM starred_message WHERE kind = :kind")
+    suspend fun providerIds(kind: String): List<Long>
+}
+
+/** یادآورها (ROADMAP E1). */
+@Dao
+interface ReminderDao {
+
+    @Insert
+    suspend fun insert(reminder: ReminderEntity): Long
+
+    @Query("DELETE FROM reminder WHERE id = :id")
+    suspend fun remove(id: Long)
+
+    @Query("SELECT * FROM reminder WHERE remindAt <= :now ORDER BY remindAt")
+    suspend fun due(now: Long): List<ReminderEntity>
+
+    @Query("SELECT MIN(remindAt) FROM reminder WHERE remindAt > :now")
+    suspend fun nextAfter(now: Long): Long?
+
+    @Query("SELECT * FROM reminder WHERE threadId = :threadId ORDER BY remindAt")
+    fun observeForThread(threadId: Long): Flow<List<ReminderEntity>>
 }

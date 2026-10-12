@@ -135,7 +135,19 @@ data class ThreadPrefEntity(
      */
     @ColumnInfo(defaultValue = "0")
     val archived: Boolean = false,
-)
+    /** سیم آخرین ارسال این گفتگو (ROADMAP E7)؛ منفی یعنی ذخیره نشده. */
+    @ColumnInfo(defaultValue = "-1")
+    val subId: Int = -1,
+    /** رنگ حباب همین گفتگو از پالت ثابت (ROADMAP E8)؛ منفی یعنی رنگ سراسری. */
+    @ColumnInfo(defaultValue = "-1")
+    val bubbleColor: Int = -1,
+    /** نامی که کاربر روی گفتگوی گروهی گذاشته (PARITY §ب-۸، ROADMAP E9)؛ خالی یعنی نام طرف‌ها. */
+    @ColumnInfo(defaultValue = "")
+    val title: String = "",
+) {
+    val isDefault: Boolean
+        get() = !pinned && draft.isEmpty() && !muted && !archived && subId < 0 && bubbleColor < 0 && title.isEmpty()
+}
 
 enum class SendStatus {
     /** پیامک دریافتی. */
@@ -176,6 +188,35 @@ data class KeywordRuleEntity(
     val keyword: String,
     val kind: SenderRuleKind,
     val createdAt: Long,
+)
+
+/**
+ * الگوی فرستندهٔ `Allowlist` یا `Blocklist` کاربر (ADR-0016)، مثل `5000*` یا
+ * `+98990*`: یک پیشوند با یک `*` در انتها.
+ *
+ * کلید اصلی، پیشوند یکسان‌شده است (`SenderPattern.normalize`)، تا `+98990*` و
+ * `0990*` دو قاعدهٔ جدا نشوند. الگو آن‌طور که کاربر نوشته در [pattern] می‌ماند
+ * و همان نشان داده می‌شود.
+ */
+@Entity(tableName = "sender_pattern_rule")
+data class SenderPatternRuleEntity(
+    @PrimaryKey val prefix: String,
+    val pattern: String,
+    val kind: SenderRuleKind,
+    val createdAt: Long,
+)
+
+/**
+ * یک پاسخ آماده که خود کاربر نوشته (ADR-0017). آسوده هیچ ردیفی در این جدول
+ * نمی‌گذارد؛ فهرست در اولین اجرا خالی است.
+ *
+ * کلید اصلی خود متن است، تا یک پاسخ دو بار ذخیره نشود؛ [position] ترتیبی است
+ * که کاربر چیده.
+ */
+@Entity(tableName = "quick_reply")
+data class QuickReplyEntity(
+    @PrimaryKey val body: String,
+    val position: Int,
 )
 
 /**
@@ -234,6 +275,10 @@ data class ThreadSummary(
     val draft: String = "",
     val muted: Boolean = false,
     val archived: Boolean = false,
+    /** دستهٔ آخرین پیامک همان پوشه؛ برای آیکون گفتگوی بی‌مخاطب (ROADMAP D7). */
+    val category: Category = Category.UNKNOWN,
+    /** نام گفتگوی گروهی که کاربر گذاشته؛ خالی یعنی نام طرف‌ها (ROADMAP E9). */
+    val title: String = "",
 )
 
 /** خلاصهٔ پیشنهاد جابه‌جایی پیامک‌های قدیمی (اصل ۸). */
@@ -340,3 +385,43 @@ data class ScheduledMessageEntity(
 ) {
     val addresses: List<String> get() = recipients.split(MessageEntity.RECIPIENT_SEPARATOR)
 }
+
+/**
+ * پیامک نشان‌دار (ROADMAP D6). جدا از `message` است تا بازطبقه‌بندی یا
+ * همگام‌سازی که ردیف پیامک را دوباره می‌نویسد نشان را پاک نکند. چون `index.db`
+ * منتقل نمی‌شود (D57)، نشان‌ها در پشتیبان فایل هم هستند.
+ */
+@Entity(
+    tableName = "starred_message",
+    primaryKeys = ["kind", "providerId"],
+    indices = [Index(value = ["starredAt"])],
+)
+data class StarredMessageEntity(
+    val kind: String,
+    val providerId: Long,
+    val starredAt: Long,
+)
+
+/**
+ * «یادم بینداز» روی یک پیامک (ROADMAP E1). در همان صف هشدار ارسال
+ * زمان‌بندی‌شده است (ADR-0011): یک هشدار برای نزدیک‌ترین کار، بدون مجوز تازه.
+ * پس از رسیدن زمانش اعلان می‌گیرد و ردیفش پاک می‌شود؛ خود پیامک دست نمی‌خورد.
+ */
+@Entity(tableName = "reminder", indices = [Index(value = ["remindAt"])])
+data class ReminderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val kind: String,
+    val providerId: Long,
+    val threadId: Long,
+    val remindAt: Long,
+)
+
+/** یک فرستنده در نمای «بر اساس فرستنده»ی پوشهٔ تبلیغات (ROADMAP E5). */
+data class FolderSender(
+    val address: String,
+    /** گفتگوی آخرین پیامک این فرستنده، برای باز کردنش. */
+    val threadId: Long,
+    val total: Int,
+    val unread: Int,
+    val lastDate: Long,
+)

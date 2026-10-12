@@ -12,16 +12,22 @@ import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import ir.asudehapp.sms.data.AppLanguage
 import ir.asudehapp.sms.data.BackupException
+import ir.asudehapp.sms.data.BankEntry
 import ir.asudehapp.sms.data.DateStyle
 import ir.asudehapp.sms.data.DigestFrequency
+import ir.asudehapp.sms.data.HiddenCount
 import ir.asudehapp.sms.data.KeywordRuleEntity
+import ir.asudehapp.sms.data.FolderSender
 import ir.asudehapp.sms.data.MessageEntity
+import ir.asudehapp.sms.data.NotificationContent
 import ir.asudehapp.sms.data.MmsPartInfo
 import ir.asudehapp.sms.data.MessageKey
 import ir.asudehapp.sms.data.MoveSuggestion
 import ir.asudehapp.sms.data.ScheduledMessageEntity
+import ir.asudehapp.sms.data.SenderPatternRuleEntity
 import ir.asudehapp.sms.data.SenderRuleEntity
 import ir.asudehapp.sms.data.SenderRuleKind
+import ir.asudehapp.sms.data.SyncProgress
 import ir.asudehapp.sms.data.TrashedMessageEntity
 import ir.asudehapp.sms.data.ThemeMode
 import ir.asudehapp.sms.data.ThreadSummary
@@ -29,19 +35,31 @@ import ir.asudehapp.sms.mms.MmsPart
 import ir.asudehapp.sms.model.Addresses
 import ir.asudehapp.sms.model.DefaultRule
 import ir.asudehapp.sms.model.Folder
+import ir.asudehapp.sms.model.InboxFilter
+import ir.asudehapp.sms.model.QuickReplies
+import ir.asudehapp.sms.model.RatingPrompt
+import ir.asudehapp.sms.model.RatingSignals
+import ir.asudehapp.sms.model.SearchKind
+import ir.asudehapp.sms.model.SearchScope
+import ir.asudehapp.sms.persian.CalendarMonth
+import ir.asudehapp.sms.persian.ConversationExport
 import ir.asudehapp.sms.persian.ScheduleChoice
 import ir.asudehapp.sms.persian.SendSchedule
 import ir.asudehapp.sms.telephony.ActiveConversation
 import ir.asudehapp.sms.telephony.ContactPhone
 import ir.asudehapp.sms.telephony.Contacts
+import ir.asudehapp.sms.telephony.DelayedSend
+import ir.asudehapp.sms.telephony.ThreadChannels
 import ir.asudehapp.sms.telephony.DigestScheduler
 import ir.asudehapp.sms.telephony.MmsDownloader
 import ir.asudehapp.sms.telephony.MmsAttachments
 import ir.asudehapp.sms.telephony.MmsImages
+import ir.asudehapp.sms.telephony.MmsReadReports
 import ir.asudehapp.sms.telephony.ScheduledSend
 import ir.asudehapp.sms.telephony.ScheduledSendScheduler
 import ir.asudehapp.sms.telephony.SimCard
 import ir.asudehapp.sms.telephony.SimCards
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -56,6 +74,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.ZoneId
 
 /**
@@ -79,6 +98,12 @@ sealed interface Destination {
     data object Search : Destination
     data object Settings : Destination
     data object Rules : Destination
+
+    /** «پاسخ‌های آماده» (ADR-0017). */
+    data object QuickReplyList : Destination
+
+    /** «خلاصهٔ تراکنش‌های بانکی» (ADR-0018). */
+    data object BankSummary : Destination
     data object NewConversation : Destination
 
     /** «حذف‌شده‌ها» (ADR-0010). */
@@ -86,7 +111,14 @@ sealed interface Destination {
 
     /** «بایگانی» (PARITY §الف). */
     data object Archive : Destination
+
+    /** «نشان‌دارها»: پیامک‌هایی که کاربر نشان کرده، از همهٔ گفتگوها (D6). */
+    data object Starred : Destination
 }
+
+/** فهرست‌هایی که در چیدمان دوستونی کنار گفتگو می‌آیند (ADR-0020). */
+val Destination.isThreadList: Boolean
+    get() = this == Destination.Home || this is Destination.FolderView || this == Destination.Archive
 
 /** یک `UiState` تغییرناپذیر برای هر صفحه (D56). */
 data class ConversationUiState(
@@ -102,6 +134,10 @@ data class ConversationUiState(
     val muted: Boolean = false,
     /** بایگانی: از فهرست پوشه‌اش برداشته شده، جایی حذف نشده (PARITY §الف). */
     val archived: Boolean = false,
+    /** رنگ حباب همین گفتگو؛ منفی یعنی رنگ سراسری (ROADMAP E8). */
+    val bubbleColor: Int = -1,
+    /** نام گفتگوی گروهی که کاربر گذاشته؛ خالی یعنی نام طرف‌ها (ROADMAP E9). */
+    val title: String = "",
     /** پاسخ از سیم‌کارتی می‌رود که پیامک آخر به آن رسیده است، مگر کاربر عوضش کند (D27). */
     val subscriptionId: Int = -1,
 ) {
@@ -152,6 +188,8 @@ data class ScheduleRequest(
     val presets: List<ScheduleChoice>,
     /** متنی که زمان‌بندی می‌شود؛ همان پیش‌نویس لحظهٔ باز شدن برگه. */
     val body: String,
+    /** پر باشد یعنی برگه برای «یادم بینداز» روی همین پیامک است، نه ارسال (ROADMAP E1). */
+    val reminder: MessageEntity? = null,
 )
 
 /** تنظیمات، به‌صورت یک عکس فوری برای رابط (D52). */
@@ -166,8 +204,22 @@ data class SettingsState(
     val showReasonEverywhere: Boolean = false,
     /** ساعت هر پیامک، زیر خودش. */
     val showMessageClock: Boolean = true,
+    /** تأخیر پیش از ارسال بر حسب ثانیه؛ صفر یعنی خاموش (ROADMAP D8). */
+    val sendDelaySeconds: Int = 0,
+    val sendWithEnter: Boolean = false,
+    /** «نمایش در اعلان» (ROADMAP E4). */
+    val notificationContent: NotificationContent = NotificationContent.FULL,
+    /** ضریب اندازهٔ متن گفتگو (ROADMAP D7). */
+    val conversationTextScale: Float = 1f,
+    /** چگالی فهرست گفتگوها (ROADMAP E8). */
+    val compactList: Boolean = false,
+    val oneLinePreview: Boolean = false,
+    /** رنگ سراسری حباب، شمارهٔ `BubblePalette`؛ منفی یعنی رنگ پوسته (ROADMAP E8). */
+    val bubbleColor: Int = -1,
     val mmsAutoDownload: Boolean = true,
     val mmsSending: Boolean = true,
+    /** گزارش خوانده‌شدن MMS؛ پیش‌فرض خاموش (ADR-0009). */
+    val mmsReadReports: Boolean = false,
     /** نام‌های `DefaultRule`ی که خاموش شده‌اند (ADR-0012). */
     val disabledDefaultRules: Set<String> = emptySet(),
     /** شناسهٔ کلیدواژه‌های پیش‌فرضی که خاموش شده‌اند (ADR-0012). */
@@ -186,7 +238,10 @@ sealed interface UiNotice {
     data class Scheduled(val atMillis: Long) : UiNotice
     data object ScheduleTooSoon : UiNotice
     data object ScheduleSending : UiNotice
+    data object ReminderSet : UiNotice
     data class BackupExported(val messages: Int) : UiNotice
+    data object ConversationExported : UiNotice
+    data object ConversationExportFailed : UiNotice
     data class BackupImported(val added: Int, val duplicates: Int, val corrupt: Int) : UiNotice
     data class BackupFailed(val reason: BackupException.Reason?) : UiNotice
     data class MarkedSpam(val senders: Int) : UiNotice
@@ -207,6 +262,22 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
     val destination: StateFlow<Destination> = _stack
         .map { it.last() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, Destination.Home)
+
+    /** صفحه‌ای پشت صفحهٔ فعلی هست؛ وگرنه «بازگشت» با خود سیستم است (predictive back). */
+    val canGoBack: StateFlow<Boolean> = _stack
+        .map { it.size > 1 }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /**
+     * فهرستی که در چیدمان دوستونی کنار گفتگوی باز می‌آید (ADR-0020): مقصد زیر
+     * گفتگو در پشته، اگر یکی از فهرست‌های گفتگوست؛ وگرنه `null`.
+     */
+    val listBesideConversation: StateFlow<Destination?> = _stack
+        .map { stack ->
+            stack.getOrNull(stack.size - 2)
+                ?.takeIf { stack.last() is Destination.Conversation && it.isThreadList }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /**
      * فهرست کامل گفتگوهای هر پوشه، هنوز به‌عنوان `StateFlow<List<...>>` (نه
@@ -236,8 +307,17 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
 
     /** نسخهٔ صفحه‌بندی‌شده (Paging 3) همان چهار فهرست بالا، فقط برای رندر فهرست. */
-    val pagedInboxThreads: Flow<PagingData<ThreadSummary>> =
-        repository.pagedThreads(Folder.INBOX).cachedIn(viewModelScope)
+    /** تراشهٔ فیلتر بالای صندوق (ROADMAP D5)؛ فقط نمایشی. */
+    private val _inboxFilter = MutableStateFlow(InboxFilter.ALL)
+    val inboxFilter: StateFlow<InboxFilter> = _inboxFilter.asStateFlow()
+
+    val pagedInboxThreads: Flow<PagingData<ThreadSummary>> = _inboxFilter
+        .flatMapLatest { filter -> repository.pagedThreads(Folder.INBOX, filter) }
+        .cachedIn(viewModelScope)
+
+    fun setInboxFilter(filter: InboxFilter) {
+        _inboxFilter.value = filter
+    }
     val pagedPromoThreads: Flow<PagingData<ThreadSummary>> =
         repository.pagedThreads(Folder.PROMO).cachedIn(viewModelScope)
     val pagedScamThreads: Flow<PagingData<ThreadSummary>> =
@@ -250,11 +330,26 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
     val scamCount: StateFlow<Int> = repository.count(Folder.SCAM)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), 0)
 
+    /** پوشهٔ تبلیغات، گروه‌بندی‌شده بر اساس فرستنده (E5). */
+    val promoSenders: StateFlow<List<FolderSender>> = repository.senders(Folder.PROMO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
+
+    /** پیامک‌های نشان‌دار، تازه‌ترین نشان اول (D6). */
+    val starredMessages: StateFlow<List<MessageEntity>> = repository.starredMessages()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
+
+    val starredKeys: StateFlow<Set<MessageKey>> = repository.starredKeys()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptySet())
+
     private val _conversation = MutableStateFlow(ConversationUiState())
     val conversation: StateFlow<ConversationUiState> = _conversation.asStateFlow()
 
     private val _draft = MutableStateFlow("")
     val draft: StateFlow<String> = _draft.asStateFlow()
+
+    /** پیامکی که منتظر پایان «تأخیر پیش از ارسال» است (ROADMAP D8). */
+    private val delayedSend = DelayedSend(viewModelScope) { threadId, text -> repository.saveDraft(threadId, text) }
+    val pendingSend: StateFlow<DelayedSend.Pending?> = delayedSend.pending
 
     private val _attachments = MutableStateFlow<List<PendingAttachment>>(emptyList())
     val attachments: StateFlow<List<PendingAttachment>> = _attachments.asStateFlow()
@@ -317,6 +412,10 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
     private val _syncing = MutableStateFlow(false)
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
 
+    /** پیشرفت همگام‌سازی جاری، برای نوار درصددار `HistorySweep` (D48). */
+    private val _syncProgress = MutableStateFlow<SyncProgress?>(null)
+    val syncProgress: StateFlow<SyncProgress?> = _syncProgress.asStateFlow()
+
     private val _syncFailed = MutableStateFlow(false)
     val syncFailed: StateFlow<Boolean> = _syncFailed.asStateFlow()
 
@@ -363,6 +462,10 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
     private val _contacts = MutableStateFlow<List<ContactPhone>>(emptyList())
     val contacts: StateFlow<List<ContactPhone>> = _contacts.asStateFlow()
 
+    /** کارت درخواست امتیاز در `PromoFolder`، فقط یک بار (D67). */
+    private val _ratingCard = MutableStateFlow(false)
+    val ratingCard: StateFlow<Boolean> = _ratingCard.asStateFlow()
+
     /** راهنمای انتخاب بخشی از متن، فقط بار اول (AppPrefs). */
     private val _textPickHintSeen = MutableStateFlow(prefs.textPickHintSeen)
     val textPickHintSeen: StateFlow<Boolean> = _textPickHintSeen.asStateFlow()
@@ -380,13 +483,41 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
     val keywordRules: StateFlow<List<KeywordRuleEntity>> = repository.keywordRules()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
 
+    /** الگوهای فرستندهٔ «قواعد من»، مثل `5000*` (ADR-0016). */
+    val senderPatternRules: StateFlow<List<SenderPatternRuleEntity>> = repository.senderPatternRules()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
+
+    /** پاسخ‌های آماده‌ای که خود کاربر نوشته (ADR-0017)؛ در اولین اجرا خالی. */
+    val quickReplies: StateFlow<List<String>> = repository.quickReplies()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
+
+    /**
+     * تراکنش‌های خوانده‌شده از پیامک‌های بانکی (ADR-0018)؛ `null` یعنی هنوز در
+     * حال خواندن. فقط در حافظه است و با هر بار باز شدن صفحه از نو ساخته می‌شود.
+     */
+    private val _bankEntries = MutableStateFlow<List<BankEntry>?>(null)
+    val bankEntries: StateFlow<List<BankEntry>?> = _bankEntries.asStateFlow()
+
+    /** «آمار آرامش» ماه جاری (ADR-0019)؛ `null` یعنی هنوز شمرده نشده. */
+    private val _calmStats = MutableStateFlow<HiddenCount?>(null)
+    val calmStats: StateFlow<HiddenCount?> = _calmStats.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    val searchResults: StateFlow<List<MessageEntity>> = _searchQuery
-        .debounce(SEARCH_DEBOUNCE)
-        .mapLatest { query -> if (query.isBlank()) emptyList() else repository.search(query) }
+    /** فیلتر نتیجه، یک فرستنده یا یک گفتگو (ROADMAP E6). */
+    private val _searchScope = MutableStateFlow(SearchScope())
+    val searchScope: StateFlow<SearchScope> = _searchScope.asStateFlow()
+
+    val searchResults: StateFlow<List<MessageEntity>> = combine(_searchQuery.debounce(SEARCH_DEBOUNCE), _searchScope) { query, scope ->
+        query to scope
+    }
+        .mapLatest { (query, scope) -> repository.search(query, scope) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
+
+    /** زمان پیامکی که گفتگو باید رویش باز شود: نتیجهٔ جستجو یا «پرش به تاریخ» (E6). */
+    private val _jumpTo = MutableStateFlow<Long?>(null)
+    val jumpTo: StateFlow<Long?> = _jumpTo.asStateFlow()
 
     /** سیم‌کارت‌های فعال (D27)؛ خالی یعنی یکی است یا اجازه‌اش داده نشده. */
     private val _sims = MutableStateFlow<List<SimCard>>(emptyList())
@@ -441,8 +572,16 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         deliveryReports = settingsStore.deliveryReports,
         showReasonEverywhere = settingsStore.showReasonEverywhere,
         showMessageClock = settingsStore.showMessageClock,
+        conversationTextScale = settingsStore.conversationTextScale,
+        compactList = settingsStore.compactList,
+        oneLinePreview = settingsStore.oneLinePreview,
+        bubbleColor = settingsStore.bubbleColor,
+        sendDelaySeconds = settingsStore.sendDelaySeconds,
+        sendWithEnter = settingsStore.sendWithEnter,
+        notificationContent = settingsStore.notificationContent,
         mmsAutoDownload = settingsStore.mmsAutoDownload,
         mmsSending = settingsStore.mmsSending,
+        mmsReadReports = settingsStore.mmsReadReports,
         disabledDefaultRules = settingsStore.disabledDefaultRules,
         disabledDefaultKeywords = settingsStore.disabledDefaultKeywords,
     )
@@ -512,6 +651,21 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         enter(destination)
     }
 
+    /**
+     * باز کردن گفتگو از فهرست کناری در چیدمان دوستونی (ADR-0020): گفتگوی تازه
+     * جای گفتگوی باز را در پشته می‌گیرد، نه روی آن، تا «بازگشت» یک‌باره به
+     * فهرست برگردد. پیش‌نویس گفتگوی قبلی مثل همیشه ذخیره می‌شود.
+     */
+    fun openBeside(target: Destination.Conversation) {
+        val top = _stack.value.last()
+        if (top !is Destination.Conversation) {
+            navigate(target)
+        } else if (top != target) {
+            leaveConversation()
+            replaceTop(target)
+        }
+    }
+
     /** خروجی false یعنی به صفحهٔ اصلی رسیده‌ایم و Activity باید بسته شود. */
     fun back(): Boolean {
         val stack = _stack.value
@@ -573,6 +727,13 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         resetTo(Destination.NewConversation)
     }
 
+    /** اشتراک‌گذاری مستقیم با میان‌بر یک گفتگو (E3): متن در جعبهٔ نوشتن، پیوست کنارش. */
+    fun shareIntoConversation(threadId: Long, share: Share) {
+        resetTo(Destination.Conversation(threadId, Folder.INBOX))
+        share.text?.takeIf { it.isNotEmpty() }?.let { _draft.value = it }
+        share.image?.let(::attach)
+    }
+
     /**
      * فوروارد: متن پیامک‌ها به «گفتگوی تازه» می‌رود و آنجا فقط گیرنده پرسیده
      * می‌شود. برخلاف اشتراک‌گذاری از اپ دیگر، پشتهٔ ناوبری نگه داشته می‌شود تا
@@ -620,9 +781,10 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             do {
                 syncAgain = false
-                val result = runCatching { repository.sync() }
+                val result = runCatching { repository.sync { _syncProgress.value = it } }
                 _syncFailed.value = result.isFailure
             } while (syncAgain)
+            _syncProgress.value = null
             _syncing.value = false
         }
     }
@@ -631,11 +793,20 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
 
     // ——— گفتگو ———
 
+    /**
+     * پیامک‌هایی که هنگام باز شدن گفتگو خوانده‌نشده بودند، برای خط «پیام‌های
+     * تازه» (ROADMAP D4). با هر بار باز شدن گفتگو از نو حساب می‌شود.
+     */
+    private val _unreadAtOpen = MutableStateFlow<Set<MessageKey>>(emptySet())
+    val unreadAtOpen: StateFlow<Set<MessageKey>> = _unreadAtOpen.asStateFlow()
+
     private fun openConversation(target: Destination.Conversation) {
         // تا وقتی این گفتگو روی صفحه است، پیامک تازه‌اش اعلان نمی‌گیرد.
         ActiveConversation.set(target.threadId)
+        _unreadAtOpen.value = emptySet()
         viewModelScope.launch {
-            repository.markThreadRead(target.threadId, target.folder)
+            val unread = MmsReadReports.markThreadRead(getApplication(), target.threadId, target.folder)
+            _unreadAtOpen.value = unread.toSet()
             container.notifier.cancelThread(target.threadId)
         }
         conversationJob?.cancel()
@@ -651,6 +822,9 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
             val pinned = repository.isPinned(target.threadId)
             val muted = repository.isMuted(target.threadId)
             val archived = repository.isArchived(target.threadId)
+            val lastSim = repository.lastSendSim(target.threadId).takeIf { it >= 0 }
+            val bubbleColor = repository.bubbleColor(target.threadId)
+            val title = repository.threadTitle(target.threadId)
             repository.conversation(target.threadId).collect { messages ->
                 val last = messages.lastOrNull()
                 val participants = when {
@@ -673,7 +847,10 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
                     pinned = if (previous.threadId == target.threadId) previous.pinned || pinned else pinned,
                     muted = if (previous.threadId == target.threadId) previous.muted else muted,
                     archived = if (previous.threadId == target.threadId) previous.archived else archived,
+                    bubbleColor = if (previous.threadId == target.threadId) previous.bubbleColor else bubbleColor,
+                    title = if (previous.threadId == target.threadId) previous.title else title,
                     subscriptionId = previous.subscriptionId.takeIf { it >= 0 && previous.threadId == target.threadId }
+                        ?: lastSim
                         ?: lastIncoming?.subId
                         ?: last?.subId
                         ?: -1,
@@ -689,7 +866,7 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         val state = _conversation.value
         val current = _stack.value.last()
         if (current !is Destination.Conversation) return
-        val text = _draft.value
+        val text = draftToKeep(state.threadId)
         _draft.value = ""
         _attachments.value = emptyList()
         if (state.threadId > 0) viewModelScope.launch { repository.saveDraft(state.threadId, text) }
@@ -699,9 +876,16 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
     fun saveDraftNow() {
         val state = _conversation.value
         if (_stack.value.last() !is Destination.Conversation || state.threadId <= 0) return
-        val text = _draft.value
+        val text = draftToKeep(state.threadId)
         viewModelScope.launch { repository.saveDraft(state.threadId, text) }
     }
+
+    /**
+     * پیش‌نویسی که هنگام بیرون رفتن ذخیره می‌شود. جعبهٔ خالی روی متنِ منتظرِ
+     * تأخیر نمی‌نشیند، وگرنه بسته شدن اپ وسط تأخیر آن را گم می‌کرد (D8).
+     */
+    private fun draftToKeep(threadId: Long): String =
+        _draft.value.ifEmpty { delayedSend.pending.value?.takeIf { it.threadId == threadId }?.body.orEmpty() }
 
     fun updateDraft(text: String) {
         _draft.value = text
@@ -744,30 +928,61 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         if ((body.isBlank() && attachments.isEmpty()) || state.participants.isEmpty()) return
         _draft.value = ""
         _attachments.value = emptyList()
-        viewModelScope.launch {
-            runCatching {
-                // پیوست یا گروه یعنی MMS (D26)؛ بقیه پیامک عادی است.
-                if (attachments.isNotEmpty() || state.isGroup) {
-                    container.mmsSender.send(
-                        recipients = state.participants,
-                        text = body.takeIf { it.isNotBlank() },
-                        attachments = attachments.map { it.part },
-                        subscriptionId = state.subscriptionId,
-                    )
-                } else {
-                    container.smsSender.send(state.address, body, state.subscriptionId)
-                }
-            }.onFailure {
-                // پیامک ثبت نشد؛ متن و پیوست برمی‌گردند تا از دست نروند.
+        // تأخیر فقط برای پیامک متنی گفتگوی موجود است: پیوست در پیش‌نویس جا
+        // نمی‌گیرد و گفتگوی تازه هنوز جایی برای پیش‌نویس ندارد (D8).
+        val delaySeconds = settingsStore.sendDelaySeconds
+        val plainText = attachments.isEmpty() && !state.isGroup
+        if (delaySeconds > 0 && plainText && state.threadId > 0) {
+            delayedSend.start(state.threadId, body, delaySeconds * MILLIS_PER_SECOND) {
+                transmit(state, body, attachments)
+            }
+        } else {
+            delayedSend.flush()
+            viewModelScope.launch { transmit(state, body, attachments) }
+        }
+    }
+
+    /** «لغو» در زمان تأخیر: متن به جعبهٔ نوشتن برمی‌گردد. */
+    fun cancelPendingSend() {
+        val pending = delayedSend.cancel() ?: return
+        if (_conversation.value.threadId != pending.threadId) return
+        _draft.value = listOf(pending.body, _draft.value).filter { it.isNotEmpty() }.joinToString("\n")
+    }
+
+    private suspend fun transmit(state: ConversationUiState, body: String, attachments: List<PendingAttachment>) {
+        runCatching {
+            // پیوست یا گروه یعنی MMS (D26)؛ بقیه پیامک عادی است.
+            if (attachments.isNotEmpty() || state.isGroup) {
+                container.mmsSender.send(
+                    recipients = state.participants,
+                    text = body.takeIf { it.isNotBlank() },
+                    attachments = attachments.map { it.part },
+                    subscriptionId = state.subscriptionId,
+                )
+            } else {
+                container.smsSender.send(state.address, body, state.subscriptionId)
+            }
+        }.onFailure {
+            // پیامک ثبت نشد؛ متن و پیوست برمی‌گردند تا از دست نروند.
+            if (_conversation.value.threadId == state.threadId) {
                 _draft.value = body
                 _attachments.value = attachments
-                _sendError.value = true
-            }.onSuccess { sent ->
-                repository.saveDraft(sent.threadId, "")
-                // گفتگوی تازه (`sms:`) حالا شناسهٔ واقعی دارد.
-                if (state.threadId != sent.threadId) {
-                    replaceTop(Destination.Conversation(sent.threadId, state.folder, state.participants))
-                }
+            } else {
+                repository.saveDraft(state.threadId, body)
+            }
+            _sendError.value = true
+        }.onSuccess { sent ->
+            // سیم‌کارت همین ارسال، پیش‌فرض دفعهٔ بعد همین گفتگوست (E7).
+            repository.rememberSendSim(sent.threadId, state.subscriptionId)
+            if (!state.isGroup) {
+                val name = Contacts.displayName(getApplication(), state.address) ?: state.address
+                ConversationShortcuts.push(getApplication(), sent.threadId, name)
+            }
+            // پیش‌نویس ذخیره‌شدهٔ پیامکی که هنوز منتظر تأخیر است پاک نمی‌شود.
+            if (delayedSend.pending.value?.threadId != sent.threadId) repository.saveDraft(sent.threadId, "")
+            // گفتگوی تازه (`sms:`) حالا شناسهٔ واقعی دارد.
+            if (state.threadId != sent.threadId) {
+                replaceTop(Destination.Conversation(sent.threadId, state.folder, state.participants))
             }
         }
     }
@@ -843,7 +1058,7 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun markRead(threadId: Long, folder: Folder) {
-        viewModelScope.launch { repository.markThreadRead(threadId, folder) }
+        viewModelScope.launch { MmsReadReports.markThreadRead(getApplication(), threadId, folder) }
     }
 
     /** «همه خوانده شد» در `PromoFolder` (D45). */
@@ -861,10 +1076,46 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         _conversation.value = _conversation.value.copy(subscriptionId = subscriptionId)
     }
 
+    // ——— درخواست امتیاز (D67) ———
+
+    /**
+     * با باز شدن `PromoFolder` صدا زده می‌شود. اگر «لحظهٔ موفق» رسیده باشد،
+     * کارت نشان داده و همان لحظه «پرسیده شد» ثبت می‌شود، تا فقط یک بار دیده شود.
+     */
+    fun checkRatingMoment() {
+        if (prefs.ratingAsked || _ratingCard.value) return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val signals = RatingSignals(
+                firstUseAt = runCatching {
+                    app.packageManager.getPackageInfo(app.packageName, 0).firstInstallTime
+                }.getOrDefault(System.currentTimeMillis()),
+                hiddenAds = repository.hiddenSince(0L).promo,
+                lastRescueAt = prefs.lastRescueAt.takeIf { it > 0 },
+                alreadyAsked = prefs.ratingAsked,
+                storeInstalled = StoreRating.available(app),
+            )
+            if (RatingPrompt.shouldAsk(signals, System.currentTimeMillis())) {
+                prefs.ratingAsked = true
+                _ratingCard.value = true
+            }
+        }
+    }
+
+    fun rate() {
+        StoreRating.open(getApplication())
+        _ratingCard.value = false
+    }
+
+    fun dismissRatingCard() {
+        _ratingCard.value = false
+    }
+
     // ——— Rescue، Block، Unsub11 ———
 
     /** «این تبلیغ نیست»: فقط همین پیامک به `Inbox` برمی‌گردد (ADR-0006 بند ۱). */
     fun rescue(message: MessageEntity) {
+        prefs.lastRescueAt = System.currentTimeMillis()
         viewModelScope.launch {
             repository.rescue(message)
             _rescueFollowUp.value = RescueFollowUp(
@@ -884,6 +1135,14 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
     /** «تبلیغ‌های این فرستنده را همیشه پنهان کن». */
     fun block(address: String) {
         viewModelScope.launch { repository.block(address) }
+    }
+
+    /** نشان «تأییدشده» کنار نام فرستنده (ROADMAP E2)؛ فهرستش را کاربر تأیید کرده است. */
+    fun isVerifiedSender(address: String): Boolean = repository.rules.isVerifiedSender(Addresses.normalize(address))
+
+    /** «همیشه در صندوق»: تبلیغ‌های قبلی همین فرستنده هم به صندوق برمی‌گردند. */
+    fun allowSender(address: String) {
+        viewModelScope.launch { repository.alwaysAllow(address) }
     }
 
     fun forgetRule(address: String) {
@@ -907,6 +1166,37 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { repository.forgetKeywordRule(normalized) }
     }
 
+    /** الگوی نادرست را خود پنجرهٔ افزودن نمی‌پذیرد؛ اینجا فقط دوباره بررسی می‌شود. */
+    fun addSenderPatternRule(pattern: String, kind: SenderRuleKind) {
+        if (pattern.isBlank()) return
+        viewModelScope.launch { repository.addSenderPatternRule(pattern, kind) }
+    }
+
+    fun forgetSenderPatternRule(prefix: String) {
+        viewModelScope.launch { repository.forgetSenderPatternRule(prefix) }
+    }
+
+    /**
+     * پاسخ‌های آماده (ADR-0017). متن نادرست یا تکراری را خود پنجرهٔ نوشتن
+     * نمی‌پذیرد؛ `QuickReplies` اینجا هم دوباره بررسی می‌کند و چیزی را خراب
+     * نمی‌کند. هیچ‌کدام از این‌ها چیزی نمی‌فرستد.
+     */
+    fun addQuickReply(text: String) {
+        viewModelScope.launch { repository.updateQuickReplies { QuickReplies.add(it, text) } }
+    }
+
+    fun editQuickReply(old: String, text: String) {
+        viewModelScope.launch { repository.updateQuickReplies { QuickReplies.edit(it, old, text) } }
+    }
+
+    fun removeQuickReply(text: String) {
+        viewModelScope.launch { repository.updateQuickReplies { QuickReplies.remove(it, text) } }
+    }
+
+    fun moveQuickReply(text: String, offset: Int) {
+        viewModelScope.launch { repository.updateQuickReplies { QuickReplies.move(it, text, offset) } }
+    }
+
     /** خاموش و روشن کردن یک قاعدهٔ پیش‌فرض. هیچ پیامکی با این کار جابه‌جا نمی‌شود. */
     fun setDefaultRuleEnabled(rule: DefaultRule, enabled: Boolean) {
         val current = settingsStore.disabledDefaultRules
@@ -924,6 +1214,15 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         if (!state.isAdLine) return
         viewModelScope.launch {
             runCatching { container.smsSender.unsubscribe(state.address, state.subscriptionId) }
+                .onFailure { _sendError.value = true }
+        }
+    }
+
+    /** «لغو ۱۱» از ردیف یک فرستنده در پوشهٔ تبلیغات (E5)؛ همان مسیر و همان تأیید صریح D28. */
+    fun unsubscribeFrom(address: String) {
+        if (!Addresses.isAdLine(address)) return
+        viewModelScope.launch {
+            runCatching { container.smsSender.unsubscribe(address) }
                 .onFailure { _sendError.value = true }
         }
     }
@@ -960,6 +1259,13 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         val key = MessageKey(message.kind, message.providerId)
         val current = _selectedMessages.value
         _selectedMessages.value = if (key in current) current - key else current + key
+    }
+
+    /** نشان فقط در index.db است؛ به خود پیامک در provider دست نمی‌زند (D6). */
+    fun toggleStar(message: MessageEntity) {
+        val key = MessageKey(message.kind, message.providerId)
+        val starred = key !in starredKeys.value
+        viewModelScope.launch { repository.setStarred(key, starred) }
     }
 
     fun selectAllMessages() {
@@ -1104,6 +1410,10 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 UiNotice.Deleted(trashed.size, trashed)
             }
+            // گفتگویی که خالی شد، میان‌برش هم پاک می‌شود (E3).
+            val emptied = request.messages.map { it.threadId }.distinct().filter { repository.threadMessageCount(it) == 0 }
+            ConversationShortcuts.remove(getApplication(), emptied)
+            ThreadChannels.delete(getApplication(), emptied)
         }
     }
 
@@ -1149,6 +1459,15 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    /** «یادم بینداز» روی یک پیامک: همان برگهٔ زمان، با پیشنهادهای یادآوری (ROADMAP E1). */
+    fun requestReminder(message: MessageEntity) {
+        _scheduleRequest.value = ScheduleRequest(
+            presets = SendSchedule.reminderPresets(System.currentTimeMillis(), ZoneId.systemDefault()),
+            body = message.body,
+            reminder = message,
+        )
+    }
+
     fun cancelSchedule() {
         _scheduleRequest.value = null
     }
@@ -1167,6 +1486,11 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         _scheduleRequest.value = null
+        val reminder = request.reminder
+        if (reminder != null) setReminder(reminder, at) else scheduleDraft(request, state, at)
+    }
+
+    private fun scheduleDraft(request: ScheduleRequest, state: ConversationUiState, at: Long) {
         _draft.value = ""
         viewModelScope.launch {
             val threadId = state.threadId.takeIf { it > 0 }
@@ -1184,6 +1508,14 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
             }
             ScheduledSendScheduler.reschedule(getApplication())
             _notice.value = UiNotice.Scheduled(at)
+        }
+    }
+
+    private fun setReminder(message: MessageEntity, at: Long) {
+        viewModelScope.launch {
+            repository.addReminder(message, at)
+            ScheduledSendScheduler.reschedule(getApplication())
+            _notice.value = UiNotice.ReminderSet
         }
     }
 
@@ -1211,8 +1543,58 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         _searchQuery.value = query
     }
 
+    fun loadBankEntries() {
+        viewModelScope.launch { _bankEntries.value = repository.bankTransactions() }
+    }
+
+    /**
+     * شمارش در لحظه، هر بار که تنظیمات باز می‌شود (ADR-0019). ماه همان تقویم
+     * رابط است. عدد جایی ذخیره نمی‌شود.
+     */
+    fun loadCalmStats(jalali: Boolean) {
+        viewModelScope.launch {
+            val month = CalendarMonth.containing(System.currentTimeMillis(), jalali, ZoneId.systemDefault())
+            _calmStats.value = repository.hiddenIn(month)
+        }
+    }
+
+    /** لمس یک تراکنش: گفتگوی همان پیامک، روی خود پیامک. هیچ چیزی عوض نمی‌شود. */
+    fun openBankEntry(entry: BankEntry) {
+        navigate(Destination.Conversation(entry.threadId, entry.folder))
+        _jumpTo.value = entry.transaction.timestamp
+    }
+
     fun openSearchResult(message: MessageEntity) {
         navigate(Destination.Conversation(message.threadId, message.folder))
+        _jumpTo.value = message.dateReceived
+    }
+
+    /** جستجو از صفحهٔ اصلی، یا با [threadId] «جستجو در همین گفتگو» (E6). */
+    fun openSearch(threadId: Long = 0) {
+        _searchQuery.value = ""
+        _searchScope.value = SearchScope(threadId = threadId)
+        navigate(Destination.Search)
+    }
+
+    fun setSearchKind(kind: SearchKind) {
+        _searchScope.value = _searchScope.value.copy(kind = kind)
+    }
+
+    fun setSearchSender(sender: String) {
+        _searchScope.value = _searchScope.value.copy(sender = sender.trim())
+    }
+
+    fun clearSearchThread() {
+        _searchScope.value = _searchScope.value.copy(threadId = 0)
+    }
+
+    /** «پرش به تاریخ»: اولین پیامک آن روز یا پس از آن. */
+    fun jumpToDay(epochDay: Long) {
+        _jumpTo.value = SendSchedule.at(ZoneId.systemDefault(), epochDay, 0, 0)
+    }
+
+    fun consumeJump() {
+        _jumpTo.value = null
     }
 
     // ——— تنظیمات (D52) ———
@@ -1254,12 +1636,60 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         settingsStore.showMessageClock = enabled
     }
 
+    fun setSendDelaySeconds(seconds: Int) {
+        settingsStore.sendDelaySeconds = seconds
+    }
+
+    fun setNotificationContent(content: NotificationContent) {
+        settingsStore.notificationContent = content
+    }
+
+    fun setSendWithEnter(enabled: Boolean) {
+        settingsStore.sendWithEnter = enabled
+    }
+
+    fun setCompactList(enabled: Boolean) {
+        settingsStore.compactList = enabled
+    }
+
+    fun setBubbleColor(index: Int) {
+        settingsStore.bubbleColor = index
+    }
+
+    /** رنگ حباب فقط همین گفتگو؛ منفی یعنی همان رنگ سراسری. */
+    fun setThreadBubbleColor(threadId: Long, index: Int) {
+        viewModelScope.launch { repository.setBubbleColor(threadId, index) }
+        if (_conversation.value.threadId == threadId) {
+            _conversation.value = _conversation.value.copy(bubbleColor = index)
+        }
+    }
+
+    /** نام گفتگوی گروهی (PARITY §ب-۸)؛ متن خالی نام را برمی‌دارد. */
+    fun setThreadTitle(threadId: Long, title: String) {
+        viewModelScope.launch { repository.setThreadTitle(threadId, title) }
+        if (_conversation.value.threadId == threadId) {
+            _conversation.value = _conversation.value.copy(title = title.trim())
+        }
+    }
+
+    fun setOneLinePreview(enabled: Boolean) {
+        settingsStore.oneLinePreview = enabled
+    }
+
+    fun setConversationTextScale(scale: Float) {
+        settingsStore.conversationTextScale = scale
+    }
+
     fun setMmsAutoDownload(enabled: Boolean) {
         settingsStore.mmsAutoDownload = enabled
     }
 
     fun setMmsSending(enabled: Boolean) {
         settingsStore.mmsSending = enabled
+    }
+
+    fun setMmsReadReports(enabled: Boolean) {
+        settingsStore.mmsReadReports = enabled
     }
 
     // ——— پشتیبان (D57) ———
@@ -1272,6 +1702,31 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
                 val result = container.backup.export(output, BuildConfigInfo.versionName(app), settingsStore)
                 UiNotice.BackupExported(result.messages)
             }.getOrElse { UiNotice.BackupFailed((it as? BackupException)?.reason) }
+        }
+    }
+
+    /** متن‌های رابط برای خروجی گفتگو؛ تقویم و زبان از رابط می‌آیند، نه از VM. */
+    data class ExportLabels(val title: String, val me: String, val attachment: String, val jalali: Boolean)
+
+    /** خروجی متنی همین گفتگو در فایلی که کاربر با SAF انتخاب کرده (PARITY §ب-۹). */
+    fun exportConversation(uri: Uri, labels: ExportLabels) {
+        val app = getApplication<Application>()
+        val messages = _conversation.value.messages
+        val names = _contactNames.value
+        viewModelScope.launch {
+            _notice.value = runCatching {
+                val lines = messages.map { message ->
+                    val sender = if (message.outgoing) labels.me else names[message.address] ?: message.address
+                    val attachment = if (message.attachments > 0) " [📎 ${labels.attachment}]" else ""
+                    ConversationExport.Line(message.date, sender, message.body + attachment)
+                }
+                val text = ConversationExport.format(labels.title, lines, labels.jalali)
+                withContext(Dispatchers.IO) {
+                    val output = app.contentResolver.openOutputStream(uri, "wt") ?: error("فایل باز نشد")
+                    output.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
+                }
+                UiNotice.ConversationExported
+            }.getOrElse { UiNotice.ConversationExportFailed }
         }
     }
 
@@ -1358,6 +1813,7 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
 
     private companion object {
         const val STOP_TIMEOUT = 5_000L
+        const val MILLIS_PER_SECOND = 1_000L
         const val SAMPLE_SIZE = 5
         const val SEARCH_DEBOUNCE = 250L
         const val OBSERVER_DEBOUNCE = 1_500L

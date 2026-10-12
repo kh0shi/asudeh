@@ -3,8 +3,11 @@ package ir.asudehapp.sms.app
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -21,15 +24,20 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import ir.asudehapp.sms.data.BackupException
 import androidx.compose.foundation.background
@@ -37,6 +45,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,6 +59,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,28 +76,40 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ir.asudehapp.sms.R
 import ir.asudehapp.sms.data.MessageEntity
 import ir.asudehapp.sms.data.MoveSuggestion
+import ir.asudehapp.sms.data.SyncProgress
 import ir.asudehapp.sms.data.ThreadSummary
 import ir.asudehapp.sms.model.Folder
+import ir.asudehapp.sms.model.InboxFilter
+import ir.asudehapp.sms.model.PaneLayout
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -139,33 +161,50 @@ fun AsudehApp(
     } else {
         selectedThreads.size
     }
-    BackHandler {
+    // در صفحهٔ اصلی «بازگشت» به خود سیستم می‌رسد تا پویانمایی predictive back
+    // اندروید ۱۴ به بالا (بازگشت به صفحهٔ خانه) دیده شود (ROADMAP E8).
+    val canGoBack by model.canGoBack.collectAsState()
+    BackHandler(enabled = selectionCount > 0 || canGoBack) {
         when {
             selectionCount > 0 -> clearSelection(model, destination)
             !model.back() -> onExit()
         }
     }
 
+    // چیدمان دوستونی (ADR-0020). روی گوشی همیشه false است.
+    val configuration = LocalConfiguration.current
+    val twoPane = PaneLayout.isTwoPane(configuration.screenWidthDp, configuration.screenHeightDp)
+    val listBeside by model.listBesideConversation.collectAsState()
+    // انتخاب چند گفتگو در فهرست کناری، گفتگوی باز را می‌بندد تا نوار بالا فقط
+    // مال یک انتخاب باشد.
+    val choosingThreads = selectedThreads.isNotEmpty()
+    LaunchedEffect(choosingThreads) {
+        if (choosingThreads && twoPane && listBeside != null) model.back()
+    }
+
+    // صفحهٔ اصلی نوار بزرگی دارد که با اسکرول جمع می‌شود، و دکمهٔ «گفتگوی
+    // تازه» هم‌زمان با آن کوچک می‌شود (ROADMAP E8).
+    val largeBar = destination == Destination.Home && selectionCount == 0
+    var contactCard by remember(destination) { mutableStateOf(false) }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     Scaffold(
+        modifier = if (largeBar) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier,
         topBar = {
-            TopAppBar(
+            AppTopBar(
+                large = largeBar,
+                scrollBehavior = scrollBehavior,
                 title = {
+                    // لمس نام گفتگو کارت مخاطب را باز می‌کند (ROADMAP E8).
+                    val cardLabel = stringResource(R.string.contact_card_open)
+                    val opensCard = destination is Destination.Conversation && selectionCount == 0 &&
+                        conversation.participants.isNotEmpty()
                     Text(
                         if (selectionCount > 0) {
                             Texts.count(R.plurals.selected_count, selectionCount)
                         } else {
-                            when (val current = destination) {
-                                Destination.Home -> stringResource(R.string.app_name)
-                                is Destination.FolderView -> Texts.folderName(current.folder)
-                                is Destination.Conversation -> Texts.participants(conversation.participants)
-                                Destination.Search -> stringResource(R.string.search)
-                                Destination.Settings -> stringResource(R.string.settings)
-                                Destination.Rules -> stringResource(R.string.settings_rules)
-                                Destination.NewConversation -> stringResource(R.string.new_conversation)
-                                Destination.Trash -> stringResource(R.string.trash)
-                                Destination.Archive -> stringResource(R.string.archive)
-                            }
+                            destinationTitle(destination, conversation)
                         },
+                        Modifier.clickable(enabled = opensCard, onClickLabel = cardLabel) { contactCard = true },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -196,8 +235,8 @@ fun AsudehApp(
         },
         floatingActionButton = {
             if (destination == Destination.Home && isDefaultApp) {
-                FloatingActionButton(onClick = { model.navigate(Destination.NewConversation) }) {
-                    Icon(Icons.Default.Add, stringResource(R.string.new_conversation))
+                NewConversationButton(expanded = scrollBehavior.state.collapsedFraction < FAB_SHRINK_AT) {
+                    model.navigate(Destination.NewConversation)
                 }
             }
         },
@@ -207,44 +246,35 @@ fun AsudehApp(
         // `imePadding` فقط به اندازهٔ کیبورد بالا بیاید، نه کیبورد به‌علاوهٔ
         // نوار ناوبری.
         Box(Modifier.padding(padding).consumeWindowInsets(padding)) {
-            when (val current = destination) {
-                Destination.Home -> HomeScreen(
-                    model = model,
-                    isDefaultApp = isDefaultApp,
-                    onBecomeDefault = onBecomeDefault,
-                    onOpenThread = {
-                        model.navigate(Destination.Conversation(it, Folder.INBOX))
+            val current = destination
+            // چیدمان دوستونی (ADR-0020): فهرست کنار گفتگو، فقط روی صفحهٔ پهن.
+            val listPane = when {
+                !twoPane -> null
+                current.isThreadList -> current
+                else -> listBeside
+            }
+            if (listPane == null) {
+                DestinationContent(current, model, isDefaultApp, onBecomeDefault, open = model::navigate)
+            } else {
+                TwoPane(
+                    list = { DestinationContent(listPane, model, isDefaultApp, onBecomeDefault, open = model::openBeside) },
+                    detail = {
+                        // مثل گوشی، با عوض شدن گفتگو همین صفحه می‌ماند و حالت هر
+                        // گفتگو را خودش با `state.threadId` از نو می‌سازد.
+                        if (current is Destination.Conversation) {
+                            ConversationScreen(model = model, isDefaultApp = isDefaultApp)
+                        } else {
+                            NoConversationPane()
+                        }
                     },
-                )
-
-                is Destination.FolderView -> FolderScreen(
-                    model = model,
-                    folder = current.folder,
-                    isDefaultApp = isDefaultApp,
-                    onOpenThread = {
-                        model.navigate(Destination.Conversation(it, current.folder))
-                    },
-                )
-
-                is Destination.Conversation -> ConversationScreen(
-                    model = model,
-                    isDefaultApp = isDefaultApp,
-                )
-
-                Destination.Search -> SearchScreen(model)
-                Destination.Settings -> SettingsScreen(model, isDefaultApp)
-                Destination.Rules -> RulesScreen(model)
-                Destination.NewConversation -> NewConversationScreen(model)
-                Destination.Trash -> TrashScreen(model)
-                Destination.Archive -> ArchiveScreen(
-                    model = model,
-                    isDefaultApp = isDefaultApp,
-                    onOpenThread = { threadId, folder -> model.navigate(Destination.Conversation(threadId, folder)) },
                 )
             }
         }
     }
 
+    if (contactCard && destination is Destination.Conversation) {
+        ContactCard(model, conversation) { contactCard = false }
+    }
     RescueFollowUpDialog(model)
     EmptyFolderDialog(model)
     DeleteDialog(model)
@@ -255,6 +285,132 @@ fun AsudehApp(
     SuggestionSampleDialog(model)
     CrashReportDialog(model)
 }
+
+/** محتوای یک مقصد؛ [open] گفتگویی را که از فهرست لمس شده باز می‌کند. */
+@Composable
+private fun DestinationContent(
+    destination: Destination,
+    model: AsudehViewModel,
+    isDefaultApp: Boolean,
+    onBecomeDefault: () -> Unit,
+    open: (Destination.Conversation) -> Unit,
+) {
+    when (destination) {
+        Destination.Home -> HomeScreen(
+            model = model,
+            isDefaultApp = isDefaultApp,
+            onBecomeDefault = onBecomeDefault,
+            onOpenThread = {
+                open(Destination.Conversation(it, Folder.INBOX))
+            },
+        )
+
+        is Destination.FolderView -> FolderScreen(
+            model = model,
+            folder = destination.folder,
+            isDefaultApp = isDefaultApp,
+            onOpenThread = {
+                open(Destination.Conversation(it, destination.folder))
+            },
+        )
+
+        is Destination.Conversation -> ConversationScreen(
+            model = model,
+            isDefaultApp = isDefaultApp,
+        )
+
+        Destination.Search -> SearchScreen(model)
+        Destination.Settings -> SettingsScreen(model, isDefaultApp)
+        Destination.Rules -> RulesScreen(model)
+        Destination.QuickReplyList -> QuickRepliesScreen(model)
+        Destination.BankSummary -> BankSummaryScreen(model)
+        Destination.NewConversation -> NewConversationScreen(model)
+        Destination.Trash -> TrashScreen(model)
+        Destination.Archive -> ArchiveScreen(
+            model = model,
+            isDefaultApp = isDefaultApp,
+            onOpenThread = { threadId, folder -> open(Destination.Conversation(threadId, folder)) },
+        )
+        Destination.Starred -> StarredScreen(model)
+    }
+}
+
+/**
+ * فهرست و گفتگو کنار هم (ADR-0020). `Row` در راست‌به‌چپ فهرست را سمت راست
+ * می‌گذارد.
+ */
+@Composable
+private fun TwoPane(list: @Composable () -> Unit, detail: @Composable () -> Unit) {
+    Row(Modifier.fillMaxSize()) {
+        Box(Modifier.width(LIST_PANE_WIDTH).fillMaxHeight()) { list() }
+        VerticalDivider()
+        Box(Modifier.weight(1f).fillMaxHeight()) { detail() }
+    }
+}
+
+/** ستون دوم وقتی هنوز گفتگویی باز نیست. */
+@Composable
+private fun NoConversationPane() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(
+            stringResource(R.string.pick_conversation),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** پهنای ستون فهرست در چیدمان دوستونی. */
+private val LIST_PANE_WIDTH = 360.dp
+
+@Composable
+private fun destinationTitle(destination: Destination, conversation: ConversationUiState): String =
+    when (destination) {
+        Destination.Home -> stringResource(R.string.app_name)
+        is Destination.FolderView -> Texts.folderName(destination.folder)
+        is Destination.Conversation -> conversation.title.ifEmpty { Texts.participants(conversation.participants) }
+        Destination.Search -> stringResource(R.string.search)
+        Destination.Settings -> stringResource(R.string.settings)
+        Destination.Rules -> stringResource(R.string.settings_rules)
+        Destination.QuickReplyList -> stringResource(R.string.quick_replies)
+        Destination.BankSummary -> stringResource(R.string.bank_summary)
+        Destination.NewConversation -> stringResource(R.string.new_conversation)
+        Destination.Trash -> stringResource(R.string.trash)
+        Destination.Archive -> stringResource(R.string.archive)
+        Destination.Starred -> stringResource(R.string.starred)
+    }
+
+/** نوار بالا؛ در صفحهٔ اصلی بزرگ و جمع‌شونده (ROADMAP E8). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppTopBar(
+    large: Boolean,
+    scrollBehavior: TopAppBarScrollBehavior,
+    title: @Composable () -> Unit,
+    navigationIcon: @Composable () -> Unit,
+    actions: @Composable RowScope.() -> Unit,
+) {
+    if (large) {
+        LargeTopAppBar(title, navigationIcon = navigationIcon, actions = actions, scrollBehavior = scrollBehavior)
+    } else {
+        TopAppBar(title, navigationIcon = navigationIcon, actions = actions)
+    }
+}
+
+/** «گفتگوی تازه»: با متن، تا وقتی فهرست اسکرول شود و فقط آیکون بماند. */
+@Composable
+private fun NewConversationButton(expanded: Boolean, onClick: () -> Unit) {
+    val label = stringResource(R.string.new_conversation)
+    ExtendedFloatingActionButton(
+        text = { Text(label) },
+        icon = { Icon(Icons.Default.Add, if (expanded) null else label) },
+        expanded = expanded,
+        onClick = onClick,
+    )
+}
+
+/** وقتی نوار بالا تا این اندازه جمع شد، دکمهٔ «گفتگوی تازه» هم کوچک می‌شود. */
+private const val FAB_SHRINK_AT = 0.5f
 
 /**
  * نوار بالای صفحهٔ اصلی: جستجو، و منوی سه‌نقطه.
@@ -271,7 +427,7 @@ private fun HomeActions(model: AsudehViewModel) {
     val scamCount by model.scamCount.collectAsState()
     var menu by remember { mutableStateOf(false) }
 
-    IconButton(onClick = { model.navigate(Destination.Search) }) {
+    IconButton(onClick = { model.openSearch() }) {
         Icon(Icons.Default.Search, stringResource(R.string.search))
     }
     IconButton(onClick = { menu = true }) {
@@ -293,6 +449,13 @@ private fun HomeActions(model: AsudehViewModel) {
             model.navigate(Destination.FolderView(Folder.SCAM))
         }
         HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.starred)) },
+            onClick = {
+                menu = false
+                model.navigate(Destination.Starred)
+            },
+        )
         DropdownMenuItem(
             text = { Text(stringResource(R.string.archive)) },
             onClick = {
@@ -686,7 +849,10 @@ private fun noticeText(notice: UiNotice): String = when (notice) {
     is UiNotice.Scheduled -> Texts.scheduledFor(notice.atMillis)
     UiNotice.ScheduleTooSoon -> stringResource(R.string.schedule_too_soon)
     UiNotice.ScheduleSending -> stringResource(R.string.notice_schedule_sending)
+    UiNotice.ReminderSet -> stringResource(R.string.notice_reminder_set)
     is UiNotice.BackupExported -> Texts.count(R.plurals.backup_exported, notice.messages)
+    UiNotice.ConversationExported -> stringResource(R.string.notice_conversation_exported)
+    UiNotice.ConversationExportFailed -> stringResource(R.string.notice_conversation_export_failed)
     is UiNotice.BackupImported -> buildString {
         append(
             stringResource(
@@ -895,6 +1061,26 @@ private fun SuggestionCard(model: AsudehViewModel, found: MoveSuggestion) {
     }
 }
 
+/** درخواست امتیاز در «لحظهٔ موفق» (D67): یک بار، در `PromoFolder`. */
+@Composable
+private fun RatingCard(model: AsudehViewModel) {
+    Card(
+        Modifier.fillMaxWidth().padding(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        ),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stringResource(R.string.rating_title), style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.rating_body), style = MaterialTheme.typography.bodySmall)
+            Row {
+                TextButton(onClick = model::rate) { Text(stringResource(R.string.rating_rate)) }
+                TextButton(onClick = model::dismissRatingCard) { Text(stringResource(R.string.rating_not_now)) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RescueFollowUpDialog(model: AsudehViewModel) {
     val pending by model.rescueFollowUp.collectAsState()
@@ -1000,6 +1186,10 @@ private fun rememberTopAnchoredListState(items: LazyPagingItems<ThreadSummary>):
     return state
 }
 
+/** شناسهٔ فهرست گفتگوها برای `ThreadListScrollBenchmark` (`By.res`). */
+private const val THREAD_LIST_TAG = "thread_list"
+
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun HomeScreen(
     model: AsudehViewModel,
@@ -1013,29 +1203,32 @@ private fun HomeScreen(
     val lazyThreads = model.pagedInboxThreads.collectAsLazyPagingItems()
     val selectedThreads by model.selectedThreads.collectAsState()
     val syncing by model.syncing.collectAsState()
+    val syncProgress by model.syncProgress.collectAsState()
     val syncFailed by model.syncFailed.collectAsState()
+    val filter by model.inboxFilter.collectAsState()
 
     val listState = rememberTopAnchoredListState(lazyThreads)
-    LazyColumn(Modifier.fillMaxSize(), listState) {
+    LazyColumn(
+        Modifier
+            .fillMaxSize()
+            // بنچمارک با UiAutomator فهرست را با همین tag پیدا می‌کند.
+            .semantics { testTagsAsResourceId = true }
+            .testTag(THREAD_LIST_TAG),
+        listState,
+    ) {
         if (!isDefaultApp) {
             item { DefaultAppCard(onBecomeDefault) }
         }
-        if (syncing) {
-            // مرحلهٔ سوم اولین اجرا: فهرست از همین لحظه قابل استفاده است (D47).
-            item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        }
-        if (syncing || syncFailed) {
-            item {
-                Text(
-                    stringResource(if (syncing) R.string.syncing else R.string.sync_failed),
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
+        syncStatusItems(syncing, syncProgress, syncFailed)
 
         if (threads.isEmpty() && !syncing) {
             item { EmptyState(stringResource(R.string.empty_inbox)) }
+        }
+        if (threads.isNotEmpty()) {
+            item { InboxFilterChips(filter, model::setInboxFilter) }
+            if (filter != InboxFilter.ALL && lazyThreads.itemCount == 0) {
+                item { EmptyState(stringResource(R.string.filter_empty)) }
+            }
         }
         pagedThreadItems(
             items = lazyThreads,
@@ -1045,6 +1238,68 @@ private fun HomeScreen(
             folderFor = { Folder.INBOX },
             onOpenThread = { thread -> onOpenThread(thread.threadId) },
         )
+    }
+}
+
+/** نوار و متن «در حال بررسی پیامک‌ها» بالای صندوق (D47، D48). */
+private fun LazyListScope.syncStatusItems(syncing: Boolean, syncProgress: SyncProgress?, syncFailed: Boolean) {
+    if (syncing) {
+        // مرحلهٔ سوم اولین اجرا: فهرست از همین لحظه قابل استفاده است (D47).
+        // درصد واقعی فقط وقتی کار بزرگ است؛ چند پیامک تازه نوار بی‌درصد می‌گیرد (D48).
+        val fraction = syncProgress?.takeIf { it.total > SYNC_PERCENT_FROM }?.fraction
+        item {
+            if (fraction != null) {
+                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+            } else {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        }
+    }
+    if (syncing || syncFailed) {
+        val percent = syncProgress?.takeIf { it.total > SYNC_PERCENT_FROM }?.percent
+        item {
+            Text(
+                when {
+                    !syncing -> stringResource(R.string.sync_failed)
+                    percent != null -> Texts.digits(stringResource(R.string.syncing_percent, percent))
+                    else -> stringResource(R.string.syncing)
+                },
+                Modifier.fillMaxWidth().padding(16.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+/** تراشه‌های «همه · شخصی · بانک · رمز · خدمات» بالای صندوق (ROADMAP D5). */
+@Composable
+private fun InboxFilterChips(selected: InboxFilter, onSelect: (InboxFilter) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (filter in InboxFilter.entries) {
+            FilterChip(
+                selected = filter == selected,
+                onClick = { onSelect(filter) },
+                label = {
+                    Text(
+                        stringResource(
+                            when (filter) {
+                                InboxFilter.ALL -> R.string.filter_all
+                                InboxFilter.PERSONAL -> R.string.filter_personal
+                                InboxFilter.BANK -> R.string.filter_bank
+                                InboxFilter.OTP -> R.string.filter_otp
+                                InboxFilter.SERVICE -> R.string.filter_service
+                            },
+                        ),
+                    )
+                },
+            )
+        }
     }
 }
 
@@ -1080,6 +1335,15 @@ private fun LazyListScope.pagedThreadItems(
     }
 }
 
+/** کارت‌های بالای پوشهٔ تبلیغات: پیشنهاد جابه‌جایی (اصل ۸) و امتیاز (D67). */
+@Composable
+private fun PromoCards(model: AsudehViewModel) {
+    val suggestions by model.suggestions.collectAsState()
+    val ratingCard by model.ratingCard.collectAsState()
+    if (suggestions.messages > 0) SuggestionCard(model, suggestions)
+    if (ratingCard) RatingCard(model)
+}
+
 @Composable
 private fun FolderScreen(
     model: AsudehViewModel,
@@ -1094,29 +1358,22 @@ private fun FolderScreen(
     }.collectAsState()
     val lazyThreads = model.pagedThreadsIn(folder).collectAsLazyPagingItems()
     val selectedThreads by model.selectedThreads.collectAsState()
-    val suggestions by model.suggestions.collectAsState()
+    // نمای دوم پوشهٔ تبلیغات: هر فرستنده یک ردیف (E5).
+    var bySender by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(folder) {
+        if (folder == Folder.PROMO) model.checkRatingMoment()
+    }
 
     Column(Modifier.fillMaxSize()) {
-        if (folder == Folder.PROMO && suggestions.messages > 0) {
-            SuggestionCard(model, suggestions)
-        }
+        if (folder == Folder.PROMO) PromoCards(model)
         // «همه خوانده شد» و «خالی کردن پوشه» فقط در `PromoFolder` است (D45)، و
         // حذف از provider فقط برای اپ پیش‌فرض ممکن است.
         if (folder == Folder.PROMO && threads.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = { model.markFolderRead(folder) }) {
-                    Text(stringResource(R.string.mark_all_read))
-                }
-                if (isDefaultApp) {
-                    TextButton(onClick = { model.requestEmptyFolder(folder) }) {
-                        Text(stringResource(R.string.empty_folder))
-                    }
-                }
-            }
-            HorizontalDivider()
+            PromoHeader(model, isDefaultApp, bySender) { bySender = it }
+        }
+        if (folder == Folder.PROMO && bySender) {
+            PromoSenderList(model, onOpenThread)
+            return@Column
         }
         val listState = rememberTopAnchoredListState(lazyThreads)
     LazyColumn(Modifier.fillMaxSize(), listState) {
@@ -1224,6 +1481,11 @@ private fun ThreadRow(
             false
         },
     )
+    // لرزش وقتی کشیدن از آستانه می‌گذرد، نه وقتی انگشت برداشته می‌شود.
+    val view = LocalView.current
+    LaunchedEffect(dismissState.targetValue) {
+        if (dismissState.targetValue != SwipeToDismissBoxValue.Settled) Haptics.threshold(view)
+    }
     SwipeToDismissBox(
         state = dismissState,
         enableDismissFromEndToStart = isDefaultApp,
@@ -1269,6 +1531,9 @@ private fun ThreadRowContent(
     selectionMode: Boolean,
     onClick: () -> Unit,
 ) {
+    val view = LocalView.current
+    val settings by model.settings.collectAsState()
+    val density = RowDensity.of(settings.compactList)
     Row(
         Modifier
             .fillMaxWidth()
@@ -1276,11 +1541,16 @@ private fun ThreadRowContent(
                 if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Unspecified,
             )
             .combinedClickable(
+                onClickLabel = stringResource(if (selectionMode) R.string.a11y_select else R.string.a11y_open_conversation),
+                onLongClickLabel = stringResource(R.string.a11y_select),
                 onClick = { if (selectionMode) model.toggleThread(thread.threadId) else onClick() },
-                onLongClick = { model.toggleThread(thread.threadId) },
+                onLongClick = {
+                    Haptics.longPress(view)
+                    model.toggleThread(thread.threadId)
+                },
             )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.Top,
+            .padding(horizontal = 16.dp, vertical = density.padding),
+        verticalAlignment = density.alignment,
     ) {
         if (selectionMode) {
             Checkbox(checked = selected, onCheckedChange = { model.toggleThread(thread.threadId) })
@@ -1289,7 +1559,12 @@ private fun ThreadRowContent(
                 .split(MessageEntity.RECIPIENT_SEPARATOR)
                 .firstOrNull { it.isNotEmpty() }
                 ?: thread.address
-            ThreadAvatar(primaryAddress, Modifier.padding(end = 12.dp))
+            ThreadAvatar(
+                primaryAddress,
+                Modifier.padding(end = 12.dp),
+                size = density.avatar,
+                category = thread.category,
+            )
         }
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1310,21 +1585,27 @@ private fun ThreadRowContent(
                     )
                 }
                 if (thread.hasRisk) {
-                    Text("⚠ ", style = MaterialTheme.typography.bodyMedium)
+                    val riskLabel = stringResource(R.string.a11y_thread_risk)
+                    Text(
+                        "⚠ ",
+                        Modifier.semantics { contentDescription = riskLabel },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                 }
                 Text(
-                    Texts.thread(thread.address, thread.recipients),
+                    thread.title.ifEmpty { Texts.thread(thread.address, thread.recipients) },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = if (thread.unread > 0) FontWeight.Bold else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                VerifiedBadge(model, thread.address, thread.recipients.isEmpty())
             }
             Text(
                 snippet(thread),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (thread.draft.isNotEmpty()) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                maxLines = 2,
+                maxLines = if (settings.oneLinePreview) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -1350,6 +1631,16 @@ private fun ThreadRowContent(
     }
 }
 
+/** «فهرست فشرده» (ROADMAP E8): ردیف و تصویر کوچک‌تر، متن همان اندازه. */
+private class RowDensity(val padding: Dp, val alignment: Alignment.Vertical, val avatar: Dp) {
+    companion object {
+        private val Normal = RowDensity(12.dp, Alignment.Top, 40.dp)
+        private val Compact = RowDensity(6.dp, Alignment.CenterVertically, 32.dp)
+
+        fun of(compact: Boolean): RowDensity = if (compact) Compact else Normal
+    }
+}
+
 /** پیش‌نمایش گفتگو: پیش‌نویس، متن آخر، یا نشانهٔ پیوست MMS. */
 @Composable
 private fun snippet(thread: ThreadSummary): String = when {
@@ -1359,9 +1650,5 @@ private fun snippet(thread: ThreadSummary): String = when {
     else -> ""
 }
 
-@Composable
-private fun EmptyState(text: String) {
-    Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
-        Text(text, style = MaterialTheme.typography.bodyMedium)
-    }
-}
+/** همگام‌سازی کوچک‌تر از این (چند پیامک تازه) نوار بی‌درصد می‌گیرد؛ درصد فقط برای `HistorySweep` معنی دارد. */
+private const val SYNC_PERCENT_FROM = 200

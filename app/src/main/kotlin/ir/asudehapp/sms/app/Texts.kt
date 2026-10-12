@@ -10,6 +10,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import ir.asudehapp.sms.R
 import ir.asudehapp.sms.data.MessageEntity
+import ir.asudehapp.sms.data.TelephonyProviderStore
 import ir.asudehapp.sms.model.Folder
 import ir.asudehapp.sms.model.ReasonCode
 import ir.asudehapp.sms.persian.GregorianDate
@@ -19,6 +20,7 @@ import ir.asudehapp.sms.persian.ScheduleChoice
 import ir.asudehapp.sms.persian.ScheduleDay
 import ir.asudehapp.sms.persian.SchedulePreset
 import ir.asudehapp.sms.persian.SendSchedule
+import ir.asudehapp.sms.ui.LocalUiIsPersian
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -78,7 +80,9 @@ object Texts {
     fun sender(address: String): String {
         val name = LocalContactNames.current[address]
         if (name != null) return FSI + name + PDI
-        return FSI + digits(address.ifBlank { stringResource(R.string.unknown_sender) }) + PDI
+        // نشانی خالی در provider با «نامشخص» ثبت می‌شود؛ آن داده است، نه متن رابط.
+        val unknown = address.isBlank() || address == TelephonyProviderStore.UNKNOWN_SENDER
+        return FSI + digits(if (unknown) stringResource(R.string.unknown_sender) else address) + PDI
     }
 
     /** نام یک گفتگو: برای گروه، نام همهٔ اعضا. */
@@ -117,6 +121,8 @@ object Texts {
             ReasonCode.ALLOWED_BY_USER -> text(R.string.reason_allowed, sender)
             ReasonCode.ALLOWED_KEYWORD -> text(R.string.reason_allowed_keyword, arg(0))
             ReasonCode.BLOCKED_KEYWORD -> text(R.string.reason_blocked_keyword, arg(0))
+            ReasonCode.ALLOWED_PATTERN -> text(R.string.reason_allowed_pattern, sender, arg(0))
+            ReasonCode.BLOCKED_PATTERN -> text(R.string.reason_blocked_pattern, sender, arg(0))
             ReasonCode.OTP_PATTERN -> text(R.string.reason_otp)
             ReasonCode.BANK_PATTERN -> text(R.string.reason_bank)
             ReasonCode.SERVICE_PATTERN -> text(R.string.reason_service)
@@ -151,6 +157,7 @@ object Texts {
             SchedulePreset.TONIGHT -> text(R.string.schedule_tonight, clock)
             SchedulePreset.TOMORROW_MORNING -> text(R.string.schedule_tomorrow_morning, clock)
             SchedulePreset.TOMORROW_AFTERNOON -> text(R.string.schedule_tomorrow_afternoon, clock)
+            SchedulePreset.IN_ONE_HOUR -> text(R.string.remind_in_hour, clock)
         }
     }
 
@@ -172,8 +179,15 @@ object Texts {
             calendar.get(Calendar.MINUTE),
             calendar.get(Calendar.SECOND),
         )
-        val date = longDate(calendar.toGregorian(), LocalUseJalali.current, uiLocale())
+        val date = longDate(calendar.toGregorian(), LocalUseJalali.current, uiLocale(), LocalUiIsPersian.current)
         return digits("$date $clock")
+    }
+
+    /** تاریخ یک روز برای جداکنندهٔ گفتگو، مثل «۳ مهر ۱۴۰۵» (ROADMAP D3). */
+    @Composable
+    fun dayDate(millis: Long): String {
+        val calendar = Calendar.getInstance().apply { timeInMillis = millis }
+        return digits(longDate(calendar.toGregorian(), LocalUseJalali.current, uiLocale(), LocalUiIsPersian.current))
     }
 
     /** تاریخ کوتاه به تقویم انتخابی، مثل «۱۴۰۵/۰۶/۲۷» یا «2026/09/18». */
@@ -193,9 +207,9 @@ object Texts {
             "%04d/%02d/%02d".format(date.year, date.month, date.day)
         }
 
-    private fun longDate(date: GregorianDate, jalali: Boolean, locale: Locale): String =
+    private fun longDate(date: GregorianDate, jalali: Boolean, locale: Locale, persianUi: Boolean): String =
         if (jalali) {
-            JalaliDate.of(date).formatLong()
+            JalaliDate.of(date).formatLong(persianNames = persianUi)
         } else {
             LocalDate.of(date.year, date.month, date.day)
                 .format(DateTimeFormatter.ofPattern("d MMMM yyyy", locale))

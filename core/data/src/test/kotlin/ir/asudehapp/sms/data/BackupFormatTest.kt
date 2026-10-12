@@ -32,6 +32,64 @@ class BackupFormatTest {
     }
 
     @Test
+    fun `group names round trip and older headers have none`() {
+        val named = header.copy(groupNames = listOf(BackupFormat.GroupName(listOf("0912", "0935"), "خانواده")))
+        val out = StringWriter()
+        BackupFormat.writeHeader(out, named)
+        assertEquals(named, BackupFormat.readHeader(StringReader(out.toString()).buffered()))
+
+        val old = "{\"format\":\"asudeh-backup\",\"version\":2,\"createdAt\":1,\"appVersion\":\"0.1\"}\n"
+        assertEquals(emptyList<BackupFormat.GroupName>(), BackupFormat.readHeader(StringReader(old).buffered()).groupNames)
+    }
+
+    @Test
+    fun `sender patterns round trip and older headers have none`() {
+        val withPatterns = header.copy(
+            senderPatterns = listOf(
+                BackupFormat.SenderPatternRule("5000*", "BLOCK", 7),
+                BackupFormat.SenderPatternRule("+98990*", "ALLOW", 8),
+            ),
+        )
+        val out = StringWriter()
+        BackupFormat.writeHeader(out, withPatterns)
+        assertEquals(withPatterns, BackupFormat.readHeader(StringReader(out.toString()).buffered()))
+
+        // پشتیبانی که پیش از ADR-0016 ساخته شده، کلید `senderPatterns` را ندارد.
+        val old = "{\"format\":\"asudeh-backup\",\"version\":2,\"createdAt\":1,\"appVersion\":\"0.1\"," +
+            "\"rules\":[{\"address\":\"30001234\",\"kind\":\"BLOCK\",\"createdAt\":5}]}\n"
+        val read = BackupFormat.readHeader(StringReader(old).buffered())
+        assertEquals(emptyList<BackupFormat.SenderPatternRule>(), read.senderPatterns)
+        assertEquals(listOf(BackupFormat.Rule("30001234", "BLOCK", 5)), read.rules)
+    }
+
+    @Test
+    fun `quick replies round trip in order and older headers have none`() {
+        val withReplies = header.copy(quickReplies = listOf("رسیدم", "سر جلسه‌ام\nبعداً زنگ می‌زنم"))
+        val out = StringWriter()
+        BackupFormat.writeHeader(out, withReplies)
+        assertEquals(withReplies, BackupFormat.readHeader(StringReader(out.toString()).buffered()))
+
+        // پشتیبانی که پیش از ADR-0017 ساخته شده، کلید `quickReplies` را ندارد.
+        val old = "{\"format\":\"asudeh-backup\",\"version\":2,\"createdAt\":1,\"appVersion\":\"0.1\"," +
+            "\"senderPatterns\":[{\"pattern\":\"5000*\",\"kind\":\"BLOCK\",\"createdAt\":7}]}\n"
+        val read = BackupFormat.readHeader(StringReader(old).buffered())
+        assertEquals(emptyList<String>(), read.quickReplies)
+        assertEquals(listOf(BackupFormat.SenderPatternRule("5000*", "BLOCK", 7)), read.senderPatterns)
+    }
+
+    @Test
+    fun `stars survive a backup and older lines read as unstarred`() {
+        val out = StringWriter()
+        BackupFormat.writeHeader(out, header)
+        BackupFormat.writeSms(out, BackupFormat.Sms("0912", "مهم", 30, type = 1, starred = true))
+        out.write("{\"address\":\"0935\",\"body\":\"قدیمی\",\"date\":40,\"type\":1}\n")
+
+        val reader = StringReader(out.toString()).buffered()
+        BackupFormat.readHeader(reader)
+        assertEquals(listOf(true, false), BackupFormat.readSms(reader).map { it.starred }.toList())
+    }
+
+    @Test
     fun `a corrupt line is skipped and counted, not fatal`() {
         val text = buildString {
             val out = StringWriter()

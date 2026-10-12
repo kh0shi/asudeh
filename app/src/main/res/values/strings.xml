@@ -35,14 +35,37 @@
     <string name="sweep_not_now">فعلاً نه</string>
     <string name="sweep_keep">در صندوق بماند</string>
     <string name="close">بستن</string>
+    <string name="export_conversation">خروجی متنی گفتگو</string>
+    <string name="export_me">من</string>
+    <string name="export_attachment">پیوست</string>
+    <string name="notice_conversation_exported">گفتگو در فایل متنی ذخیره شد.</string>
+    <string name="notice_conversation_export_failed">فایل نوشته نشد.</string>
+    <string name="group_name">نام گروه</string>
+    <string name="save">ذخیره</string>
+    <string name="group_name_hint">خالی بماند، نام اعضا نشان داده می‌شود</string>
+    <string name="attachments_gallery">پیوست‌ها</string>
+    <string name="attachments_empty">پیوستی در این گفتگو نیست.</string>
+    <string name="bubble_color">رنگ حباب</string>
+    <string name="bubble_color_thread">رنگ حباب این گفتگو</string>
+    <string name="bubble_color_default">پیش‌فرض</string>
+    <string name="bubble_color_n">رنگ %1$d</string>
+    <string name="link_title">باز کردن لینک؟</string>
+    <string name="link_risky_title">لینکِ پیامک مشکوک</string>
+    <string name="link_real_domain">مقصد واقعی:</string>
+    <string name="link_deceptive">این نشانی نویسه‌های غیرلاتین یا punycode دارد و ممکن است شبیه دامنهٔ دیگری دیده شود.</string>
+    <string name="link_risky_body">این پیامک نشانه‌های کلاهبرداری دارد، پس لینکش از این‌جا باز نمی‌شود. اگر مطمئنید، کپی کنید و خودتان باز کنید.</string>
+    <string name="link_open">باز کن</string>
+    <string name="link_copy">کپی</string>
 
     <string name="syncing">در حال بررسی پیامک‌ها…</string>
+    <string name="syncing_percent">در حال بررسی پیامک‌ها… %1$d٪</string>
     <string name="sync_failed">خواندن پیامک‌های گوشی ممکن نشد. اجازهٔ دسترسی به پیامک‌ها را بدهید.</string>
 
     <string name="empty_inbox">پیامکی نیست</string>
     <string name="empty_promo">هیچ تبلیغی پنهان نشده است</string>
     <string name="empty_scam">پیامک کلاهبرداری‌ای پیدا نشده است</string>
     <string name="empty_archive">هیچ گفتگویی بایگانی نشده است</string>
+    <string name="pick_conversation">یک گفتگو را انتخاب کنید</string>
     <string name="unknown_sender">فرستندهٔ ناشناس</string>
 
     <string name="why_here">چرا اینجاست؟</string>
@@ -78,6 +101,13 @@
         <item quantity="one">%d جدید</item>
         <item quantity="other">%d جدید</item>
     </plurals>
+    <plurals name="promo_sender_count">
+        <item quantity="one">%d پیامک</item>
+        <item quantity="other">%d پیامک</item>
+    </plurals>
+    <string name="promo_by_thread">گفتگوها</string>
+    <string name="promo_by_sender">فرستنده‌ها</string>
+    <string name="promo_block">مسدود</string>
     <plurals name="hidden_promo_run">
         <item quantity="one">%d پیامک تبلیغاتی</item>
         <item quantity="other">%d پیامک تبلیغاتی</item>
@@ -104,6 +134,8 @@
     <string name="reason_allowed">شما %1$s را به فهرست سفید اضافه کرده‌اید.</string>
     <string name="reason_allowed_keyword">شامل «%1$s» است و این واژه در فهرست سفید شماست.</string>
     <string name="reason_blocked_keyword">شامل «%1$s» است و این واژه در فهرست سیاه شماست.</string>
+    <string name="reason_allowed_pattern">%1$s با الگوی «%2$s» جور است و این الگو در فهرست سفید شماست.</string>
+    <string name="reason_blocked_pattern">%1$s با الگوی «%2$s» جور است و این الگو در فهرست سیاه شماست.</string>
     <string name="reason_otp">رمز یکبار مصرف است، پس همیشه در صندوق می‌ماند.</string>
     <string name="reason_bank">پیامک بانکی است، پس همیشه در صندوق می‌ماند.</string>
     <string name="reason_service">پیامک خدماتی است و بی‌صدا اعلان می‌شود.</string>
@@ -151,6 +183,15 @@
     <!-- جستجو (D20) -->
     <string name="search_hint">جستجو در همهٔ پیامک‌ها</string>
     <string name="search_empty">چیزی پیدا نشد</string>
+    <string name="search_this_thread">همین گفتگو</string>
+    <string name="search_kind_attachments">تصویر و پیوست</string>
+    <string name="search_kind_otp">رمز</string>
+    <string name="search_kind_bank">بانک</string>
+    <string name="search_kind_hidden">پوشه‌های پنهان</string>
+    <string name="search_one_sender">یک فرستنده</string>
+    <string name="search_sender_hint">شماره یا سرشماره</string>
+    <string name="search_in_thread">جستجو در گفتگو</string>
+    <string name="jump_to_date">پرش به تاریخ</string>
     <string name="search_in_folder">در «%1$s»</string>
 
     <!-- گفتگو -->
@@ -197,10 +238,35 @@
     <string name="theme_system">مثل گوشی</string>
     <string name="theme_light">روشن</string>
     <string name="theme_dark">تیره</string>
+    <string name="theme_black">تیرهٔ کامل (سیاه)</string>
     <string name="settings_rules">قواعد من</string>
+    <string name="contact_card_open">نمایش مخاطب</string>
+    <string name="verified_sender">فرستندهٔ تأییدشده</string>
+    <string name="contact_rules">قواعد این فرستنده</string>
+    <string name="contact_rule_none">قاعده‌ای ندارد؛ آسوده خودش تصمیم می‌گیرد.</string>
+    <string name="contact_rule_allowed">همیشه در صندوق می‌آید.</string>
+    <string name="contact_rule_blocked">تبلیغ‌هایش همیشه پنهان می‌شوند.</string>
+    <string name="contact_rule_allow">همیشه در صندوق</string>
+    <string name="contact_rule_block">پنهان کردن تبلیغ‌ها</string>
+    <string name="contact_rule_forget">برداشتن قاعده</string>
     <string name="settings_rules_hint">شماره‌ها و واژه‌هایی که همیشه در صندوق یا همیشه در تبلیغات‌اند</string>
     <string name="settings_message_clock">ساعت پیامک</string>
     <string name="settings_message_clock_hint">زیر هر پیامک، ساعتش هم نوشته شود.</string>
+    <string name="settings_text_scale">اندازهٔ متن گفتگو</string>
+    <string name="settings_text_scale_sample">سلام، فردا ساعت ۱۰ می‌بینمت.</string>
+    <string name="settings_send_delay">تأخیر پیش از ارسال</string>
+    <string name="settings_send_delay_hint">پیامک متنی چند ثانیه صبر می‌کند تا اگر پشیمان شدید «لغو» را بزنید. پیوست و پیام گروهی صبر نمی‌کنند.</string>
+    <string name="send_delay_off">بدون تأخیر</string>
+    <string name="send_delay_seconds">%d ثانیه</string>
+    <string name="settings_send_enter">ارسال با Enter</string>
+    <string name="settings_send_enter_hint">کلید Enter پیامک را می‌فرستد؛ Shift+Enter خط تازه است.</string>
+    <string name="send_delayed">ارسال تا %d ثانیهٔ دیگر</string>
+    <string name="send_cancel">لغو</string>
+    <string name="settings_notification_content">نمایش در اعلان</string>
+    <string name="notification_content_full">نام و متن</string>
+    <string name="notification_content_name">فقط نام</string>
+    <string name="notification_content_none">هیچ‌کدام</string>
+    <string name="thread_sound">صدای اعلان این گفتگو</string>
     <string name="settings_sending">ارسال</string>
     <string name="settings_delivery">گزارش تحویل</string>
     <string name="settings_delivery_hint">وقتی پیامک به گیرنده رسید، «تحویل شد» نشان داده شود.</string>
@@ -210,6 +276,8 @@
     <string name="settings_mms_auto_hint">پیام چندرسانه‌ای به‌محض رسیدن اعلانش دریافت شود. خاموش که باشد، در گفتگو با دکمهٔ «دریافت» می‌ماند و گم نمی‌شود.</string>
     <string name="settings_mms_sending">فرستادن پیوست و پیام گروهی</string>
     <string name="settings_mms_sending_hint">پیوست تصویر و گفتگوی گروهی با MMS فرستاده می‌شوند و ممکن است هزینهٔ بیشتری داشته باشند.</string>
+    <string name="settings_mms_read_reports">گزارش خوانده‌شدن</string>
+    <string name="settings_mms_read_reports_hint">اگر فرستندهٔ پیام چندرسانه‌ای خواسته باشد، وقتی آن را می‌خوانید به او خبر داده شود.</string>
     <string name="mms_sending_off">فرستادن پیام چندرسانه‌ای در تنظیمات خاموش است، پس این پیام گروهی فرستاده نمی‌شود.</string>
 
     <string name="settings_backup">پشتیبان</string>
@@ -228,6 +296,9 @@
     <string name="backup_not_default">برای بازگردانی پیامک‌ها، آسوده باید اپ پیامک پیش‌فرض باشد.</string>
     <string name="settings_advanced">پیشرفته</string>
     <string name="settings_dynamic_color">رنگ پویای اندروید</string>
+    <string name="settings_compact_list">فهرست فشرده</string>
+    <string name="settings_compact_list_hint">ردیف‌های گفتگو کوتاه‌تر می‌شوند تا گفتگوهای بیشتری دیده شود</string>
+    <string name="settings_one_line_preview">پیش‌نمایش یک‌خطی</string>
     <string name="settings_show_reason">نمایش دلیل روی همهٔ پیامک‌ها</string>
     <string name="settings_about">درباره</string>
     <string name="about_version">نسخهٔ آسوده: %1$s</string>
@@ -240,6 +311,8 @@
     <string name="rule_block">همیشه تبلیغ</string>
     <string name="rule_keyword_allow">پیامک حاوی این واژه همیشه در صندوق می‌ماند</string>
     <string name="rule_keyword_block">پیامک حاوی این واژه تبلیغ شمرده می‌شود</string>
+    <string name="rule_pattern_allow">فرستنده‌هایی که این‌طور شروع می‌شوند همیشه در صندوق می‌مانند</string>
+    <string name="rule_pattern_block">پیامک فرستنده‌هایی که این‌طور شروع می‌شوند تبلیغ شمرده می‌شود</string>
     <string name="rule_forget">فراموش کن</string>
     <string name="rules_mine">قواعد من</string>
     <string name="rules_defaults">قواعد پیش‌فرض</string>
@@ -249,11 +322,31 @@
     <string name="rules_add_confirm">افزودن</string>
     <string name="rules_kind_keyword">کلیدواژه</string>
     <string name="rules_kind_sender">شماره یا سرشماره</string>
+    <string name="rules_kind_pattern">الگوی فرستنده</string>
     <string name="rules_list_allow">همیشه در صندوق بماند</string>
     <string name="rules_list_block">تبلیغ شمرده شود</string>
     <string name="rules_value_keyword">واژه یا عبارت</string>
     <string name="rules_value_sender">شماره یا سرشماره</string>
+    <string name="rules_value_pattern">الگو، مثل 5000*</string>
     <string name="rules_keyword_hint">حرف بزرگ و کوچک، ارقام فارسی و انگلیسی، فاصله و نیم‌فاصله فرقی نمی‌کنند: «لغو ۱۱» و «لغو11» یکی‌اند. «{لینک}» یعنی یک نشانی اینترنتی، مثل «لغو{لینک}».</string>
+    <string name="rules_pattern_hint">ابتدای سرشماره و بعد یک «*»، مثل «5000*» یا «+98990*». دست‌کم سه رقم یا حرف لازم است و «*» فقط در آخر می‌آید. قاعدهٔ یک شمارهٔ کامل بر الگو برتری دارد، و الگوی تبلیغ هرگز پیامک مخاطب‌ها و شماره‌های موبایل را پنهان نمی‌کند.</string>
+    <!-- پاسخ‌های آماده (ADR-0017): فقط متن خود کاربر. هیچ متن نمونه‌ای اینجا نیاید. -->
+    <string name="quick_replies">پاسخ‌های آماده</string>
+    <string name="quick_replies_settings_hint">جمله‌هایی که خودتان می‌نویسید تا با یک لمس در کادر پیامک بنشینند</string>
+    <string name="quick_replies_hint">آسوده هیچ پاسخ آماده‌ای از پیش ندارد؛ هرچه اینجاست را خودتان نوشته‌اید. لمس یک پاسخ در گفتگو فقط آن را در کادر پیامک می‌گذارد و تا «ارسال» را نزنید چیزی فرستاده نمی‌شود.</string>
+    <string name="quick_replies_empty">هنوز پاسخ آماده‌ای ننوشته‌اید.</string>
+    <string name="quick_replies_menu_empty">هنوز پاسخ آماده‌ای ننوشته‌اید. پاسخ‌هایتان را خودتان در تنظیمات می‌نویسید.</string>
+    <string name="quick_replies_manage">نوشتن و ویرایش پاسخ‌های آماده</string>
+    <string name="quick_reply_add">افزودن پاسخ</string>
+    <string name="quick_reply_new">پاسخ آمادهٔ تازه</string>
+    <string name="quick_reply_edit">ویرایش پاسخ آماده</string>
+    <string name="quick_reply_text">متن پاسخ</string>
+    <string name="quick_reply_delete_title">این پاسخ آماده حذف شود؟</string>
+    <string name="quick_reply_move_up">بالاتر</string>
+    <string name="quick_reply_move_down">پایین‌تر</string>
+    <string name="quick_reply_duplicate">این پاسخ را از قبل دارید.</string>
+    <string name="quick_reply_too_long">پاسخ آماده حداکثر %1$d نویسه است.</string>
+    <string name="quick_reply_full">حداکثر %1$d پاسخ آماده نگه داشته می‌شود. اول یکی را حذف کنید.</string>
     <string name="default_rule_contacts">مخاطب‌ها همیشه در صندوق</string>
     <string name="default_rule_contacts_hint">پیامک کسی که در مخاطب‌های گوشی است هرگز خودکار پنهان نمی‌شود.</string>
     <string name="default_rule_mobile">شماره‌های موبایل همیشه در صندوق</string>
@@ -327,6 +420,10 @@
     <string name="trash_hint">این‌ها از گوشی پاک شده‌اند و فقط در آسوده مانده‌اند. تا وقتی اینجا هستند، برگرداندنی‌اند.</string>
     <string name="trash_empty_state">چیزی حذف نکرده‌اید.</string>
     <string name="archive">بایگانی</string>
+    <string name="starred">نشان‌دارها</string>
+    <string name="starred_empty">هنوز پیامکی نشان نکرده‌اید. از منوی هر پیامک «نشان کن» را بزنید.</string>
+    <string name="star">نشان کن</string>
+    <string name="unstar">برداشتن نشان</string>
     <string name="unarchive">خروج از بایگانی</string>
     <string name="trash_restore">برگردان</string>
     <string name="trash_not_restorable">پیام چندرسانه‌ای برنمی‌گردد؛ فقط متنش نگه داشته شده است.</string>
@@ -354,6 +451,11 @@
     <string name="schedule_pick_day">روز ارسال</string>
     <string name="schedule_pick_time">ساعت ارسال</string>
     <string name="schedule_note">تا آن لحظه، متن فقط در آسوده می‌ماند و جایی فرستاده نمی‌شود. اگر گوشی خاموش باشد، پیامک پس از روشن شدن فرستاده می‌شود.</string>
+    <string name="remind_me">یادم بینداز</string>
+    <string name="remind_title">کی یادآوری شود؟</string>
+    <string name="remind_note">سر وقتش اعلانی با متن همین پیامک می‌آید. اگر گوشی خاموش باشد، پس از روشن شدن یادآوری می‌شود.</string>
+    <string name="remind_in_hour">یک ساعت دیگر، ساعت %1$s</string>
+    <string name="notice_reminder_set">یادآوری تنظیم شد</string>
     <string name="schedule_too_soon">زمان انتخابی گذشته است.</string>
     <string name="scheduled_today">امروز ساعت %1$s فرستاده می‌شود</string>
     <string name="scheduled_tomorrow">فردا ساعت %1$s فرستاده می‌شود</string>
@@ -368,4 +470,55 @@
     <string name="crash_body">گزارش را می‌فرستید؟ در گزارش هیچ متن پیامک یا شماره‌ای نیست؛ متن کامل آن را پایین می‌بینید.</string>
     <string name="crash_send">ارسال گزارش</string>
     <string name="crash_dismiss">نه</string>
+    <string name="a11y_open_conversation">باز کردن گفتگو</string>
+    <string name="a11y_select">انتخاب</string>
+    <string name="a11y_message_options">گزینه‌ها</string>
+    <string name="a11y_thread_risk">پیامک مشکوک دارد</string>
+    <string name="rating_title">آسوده به کارتان آمده؟</string>
+    <string name="rating_body">چند هفته است تبلیغ‌ها را کنار می‌گذارد. اگر راضی هستید، در بازار به آن امتیاز بدهید؛ این کارت دیگر دیده نمی‌شود.</string>
+    <string name="rating_rate">امتیاز می‌دهم</string>
+    <string name="rating_not_now">نه، ممنون</string>
+    <string name="chip_copy_code">کپی رمز</string>
+    <string name="chip_copy_card">کپی کارت</string>
+    <string name="chip_copy_sheba">کپی شبا</string>
+    <string name="chip_copy_phone">کپی شماره</string>
+    <string name="chip_call">تماس</string>
+    <string name="sms_counter">%1$d/%2$d · %3$d پیامک</string>
+    <string name="day_today">امروز</string>
+    <string name="day_yesterday">دیروز</string>
+    <string name="new_messages">پیام‌های تازه</string>
+    <string name="jump_to_bottom">رفتن به پایین</string>
+    <string name="filter_all">همه</string>
+    <string name="filter_personal">شخصی</string>
+    <string name="filter_bank">بانک</string>
+    <string name="filter_otp">رمز</string>
+    <string name="filter_service">خدمات</string>
+    <string name="filter_empty">گفتگویی در این دسته نیست.</string>
+    <!-- خلاصهٔ تراکنش‌های بانکی (ADR-0018) -->
+    <string name="bank_summary">خلاصهٔ تراکنش‌های بانکی</string>
+    <string name="bank_summary_settings_hint">جمع ماهانهٔ واریز و برداشت از پیامک‌های بانک، فقط روی همین گوشی</string>
+    <string name="bank_summary_hint">این خلاصه هر بار فقط روی همین گوشی از پیامک‌های بانکی ساخته می‌شود و جایی ذخیره یا فرستاده نمی‌شود. فقط قالب‌های شناخته‌شدهٔ چند بانک خوانده می‌شوند، پس ممکن است کامل نباشد و جای صورت‌حساب بانک را نمی‌گیرد. هیچ پیامکی با این صفحه عوض نمی‌شود.</string>
+    <string name="bank_summary_loading">در حال خواندن پیامک‌های بانکی…</string>
+    <string name="bank_summary_empty">هیچ تراکنشی در پیامک‌های بانکی شناخته نشد.</string>
+
+    <!-- آمار آرامش (ADR-0019) -->
+    <plurals name="calm_stats_promo">
+        <item quantity="one">این ماه %d تبلیغ پنهان شد</item>
+        <item quantity="other">این ماه %d تبلیغ پنهان شد</item>
+    </plurals>
+    <plurals name="calm_stats_scam">
+        <item quantity="one">این ماه %d پیامک مشکوک جدا شد</item>
+        <item quantity="other">این ماه %d پیامک مشکوک جدا شد</item>
+    </plurals>
+    <string name="calm_stats_none">این ماه هنوز تبلیغی پنهان نشده است</string>
+    <string name="bank_deposits">واریز: %1$s</string>
+    <string name="bank_withdrawals">برداشت: %1$s</string>
+    <string name="bank_deposit">واریز: %1$s</string>
+    <string name="bank_withdrawal">برداشت: %1$s</string>
+    <string name="bank_balance">مانده: %1$s</string>
+    <string name="bank_amount_rials">%1$s ریال</string>
+    <plurals name="bank_transaction_count">
+        <item quantity="one">%d تراکنش</item>
+        <item quantity="other">%d تراکنش</item>
+    </plurals>
 </resources>

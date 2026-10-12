@@ -34,14 +34,37 @@
     <string name="sweep_not_now">Not now</string>
     <string name="sweep_keep">Keep in Inbox</string>
     <string name="close">Close</string>
+    <string name="export_conversation">Export as text</string>
+    <string name="export_me">Me</string>
+    <string name="export_attachment">attachment</string>
+    <string name="notice_conversation_exported">Conversation saved as a text file.</string>
+    <string name="notice_conversation_export_failed">The file could not be written.</string>
+    <string name="group_name">Group name</string>
+    <string name="save">Save</string>
+    <string name="group_name_hint">Leave empty to show the members\' names</string>
+    <string name="attachments_gallery">Attachments</string>
+    <string name="attachments_empty">No attachments in this conversation.</string>
+    <string name="bubble_color">Bubble color</string>
+    <string name="bubble_color_thread">Bubble color for this conversation</string>
+    <string name="bubble_color_default">Default</string>
+    <string name="bubble_color_n">Color %1$d</string>
+    <string name="link_title">Open link?</string>
+    <string name="link_risky_title">Link in a suspicious message</string>
+    <string name="link_real_domain">Real destination:</string>
+    <string name="link_deceptive">This address uses non-Latin characters or punycode and may imitate another domain.</string>
+    <string name="link_risky_body">This message has signs of a scam, so its link won\'t open from here. If you\'re sure, copy it and open it yourself.</string>
+    <string name="link_open">Open</string>
+    <string name="link_copy">Copy</string>
 
     <string name="syncing">Checking messages…</string>
+    <string name="syncing_percent">Checking messages… %1$d%%</string>
     <string name="sync_failed">Couldn\'t read the phone\'s messages. Please grant access to messages.</string>
 
     <string name="empty_inbox">No messages</string>
     <string name="empty_promo">No ads have been hidden</string>
     <string name="empty_scam">No scam messages found</string>
     <string name="empty_archive">No conversations archived</string>
+    <string name="pick_conversation">Pick a conversation</string>
     <string name="unknown_sender">Unknown sender</string>
 
     <string name="why_here">Why is this here?</string>
@@ -77,6 +100,13 @@
         <item quantity="one">%d new</item>
         <item quantity="other">%d new</item>
     </plurals>
+    <plurals name="promo_sender_count">
+        <item quantity="one">%d message</item>
+        <item quantity="other">%d messages</item>
+    </plurals>
+    <string name="promo_by_thread">Conversations</string>
+    <string name="promo_by_sender">Senders</string>
+    <string name="promo_block">Block</string>
     <plurals name="hidden_promo_run">
         <item quantity="one">%d promotional message</item>
         <item quantity="other">%d promotional messages</item>
@@ -103,6 +133,8 @@
     <string name="reason_allowed">You added %1$s to your allow list.</string>
     <string name="reason_allowed_keyword">Contains \"%1$s\", and that word is on your allow list.</string>
     <string name="reason_blocked_keyword">Contains \"%1$s\", and that word is on your block list.</string>
+    <string name="reason_allowed_pattern">%1$s matches \"%2$s\", and that pattern is on your allow list.</string>
+    <string name="reason_blocked_pattern">%1$s matches \"%2$s\", and that pattern is on your block list.</string>
     <string name="reason_otp">It\'s a one-time code, so it always stays in the Inbox.</string>
     <string name="reason_bank">It\'s a bank message, so it always stays in the Inbox.</string>
     <string name="reason_service">It\'s a service message and is notified silently.</string>
@@ -150,6 +182,15 @@
     <!-- Search (D20) -->
     <string name="search_hint">Search all messages</string>
     <string name="search_empty">Nothing found</string>
+    <string name="search_this_thread">This conversation</string>
+    <string name="search_kind_attachments">Photos and attachments</string>
+    <string name="search_kind_otp">Codes</string>
+    <string name="search_kind_bank">Bank</string>
+    <string name="search_kind_hidden">Hidden folders</string>
+    <string name="search_one_sender">One sender</string>
+    <string name="search_sender_hint">Number or sender ID</string>
+    <string name="search_in_thread">Search in conversation</string>
+    <string name="jump_to_date">Jump to date</string>
     <string name="search_in_folder">In \"%1$s\"</string>
 
     <!-- Conversation -->
@@ -196,10 +237,35 @@
     <string name="theme_system">Match device</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
+    <string name="theme_black">Pure black</string>
     <string name="settings_rules">My rules</string>
+    <string name="contact_card_open">Show contact</string>
+    <string name="verified_sender">Verified sender</string>
+    <string name="contact_rules">Rules for this sender</string>
+    <string name="contact_rule_none">No rule; Asudeh decides on its own.</string>
+    <string name="contact_rule_allowed">Always goes to the inbox.</string>
+    <string name="contact_rule_blocked">Its ads are always hidden.</string>
+    <string name="contact_rule_allow">Always inbox</string>
+    <string name="contact_rule_block">Hide its ads</string>
+    <string name="contact_rule_forget">Remove rule</string>
     <string name="settings_rules_hint">Numbers and words that always go to the Inbox or always count as ads</string>
     <string name="settings_message_clock">Message time</string>
     <string name="settings_message_clock_hint">Show the time under each message.</string>
+    <string name="settings_text_scale">Conversation text size</string>
+    <string name="settings_text_scale_sample">Hi, see you tomorrow at 10.</string>
+    <string name="settings_send_delay">Delay before sending</string>
+    <string name="settings_send_delay_hint">Text messages wait a few seconds so you can tap “Cancel”. Attachments and group messages are sent at once.</string>
+    <string name="send_delay_off">No delay</string>
+    <string name="send_delay_seconds">%d seconds</string>
+    <string name="settings_send_enter">Send with Enter</string>
+    <string name="settings_send_enter_hint">The Enter key sends the message; Shift+Enter adds a new line.</string>
+    <string name="send_delayed">Sending in %d s</string>
+    <string name="send_cancel">Cancel</string>
+    <string name="settings_notification_content">Show in notifications</string>
+    <string name="notification_content_full">Name and message</string>
+    <string name="notification_content_name">Name only</string>
+    <string name="notification_content_none">Neither</string>
+    <string name="thread_sound">Notification sound for this conversation</string>
     <string name="settings_sending">Sending</string>
     <string name="settings_delivery">Delivery reports</string>
     <string name="settings_delivery_hint">Show \"Delivered\" once a message reaches its recipient.</string>
@@ -209,6 +275,8 @@
     <string name="settings_mms_auto_hint">Download multimedia messages as soon as they\'re announced. When off, they stay in the conversation with a Download button and are never lost.</string>
     <string name="settings_mms_sending">Sending attachments and group messages</string>
     <string name="settings_mms_sending_hint">Image attachments and group conversations are sent as MMS and may cost more.</string>
+    <string name="settings_mms_read_reports">Read reports</string>
+    <string name="settings_mms_read_reports_hint">When the sender of a multimedia message asks for it, let them know once you\'ve read it.</string>
     <string name="mms_sending_off">Sending multimedia messages is off in settings, so this group message won\'t be sent.</string>
 
     <string name="settings_backup">Backup</string>
@@ -227,6 +295,9 @@
     <string name="backup_not_default">To restore messages, Asudeh needs to be the default SMS app.</string>
     <string name="settings_advanced">Advanced</string>
     <string name="settings_dynamic_color">Android dynamic color</string>
+    <string name="settings_compact_list">Compact list</string>
+    <string name="settings_compact_list_hint">Shorter conversation rows, so more fit on screen</string>
+    <string name="settings_one_line_preview">One-line preview</string>
     <string name="settings_show_reason">Show the reason on every message</string>
     <string name="settings_about">About</string>
     <string name="about_version">Asudeh version: %1$s</string>
@@ -239,6 +310,8 @@
     <string name="rule_block">Always an ad</string>
     <string name="rule_keyword_allow">Messages containing this word always stay in the Inbox</string>
     <string name="rule_keyword_block">Messages containing this word count as ads</string>
+    <string name="rule_pattern_allow">Senders starting like this always stay in the Inbox</string>
+    <string name="rule_pattern_block">Messages from senders starting like this count as ads</string>
     <string name="rule_forget">Forget it</string>
     <string name="rules_mine">My rules</string>
     <string name="rules_defaults">Default rules</string>
@@ -248,11 +321,31 @@
     <string name="rules_add_confirm">Add</string>
     <string name="rules_kind_keyword">Keyword</string>
     <string name="rules_kind_sender">Number or sender ID</string>
+    <string name="rules_kind_pattern">Sender pattern</string>
     <string name="rules_list_allow">Always stay in Inbox</string>
     <string name="rules_list_block">Count as an ad</string>
     <string name="rules_value_keyword">Word or phrase</string>
     <string name="rules_value_sender">Number or sender ID</string>
+    <string name="rules_value_pattern">Pattern, like 5000*</string>
     <string name="rules_keyword_hint">Case, Persian vs. Latin digits, and spaces don\'t matter: \"لغو ۱۱\" and \"لغو11\" are the same. \"{لینک}\" means a URL is present, as in \"لغو{لینک}\" — type it exactly, including the curly braces.</string>
+    <string name="rules_pattern_hint">The start of a sender ID followed by \"*\", like \"5000*\" or \"+98990*\". At least three digits or letters, and \"*\" only at the end. A rule for one exact number beats a pattern, and an ad pattern never hides messages from contacts or mobile numbers.</string>
+    <!-- Quick replies (ADR-0017): only the user's own text. Never put sample replies here. -->
+    <string name="quick_replies">Quick replies</string>
+    <string name="quick_replies_settings_hint">Sentences you write yourself, to drop into the message box with one tap</string>
+    <string name="quick_replies_hint">Asudeh comes with no ready-made replies; everything here was written by you. Tapping one in a conversation only puts it in the message box. Nothing is sent until you tap Send.</string>
+    <string name="quick_replies_empty">You have not written any quick replies yet.</string>
+    <string name="quick_replies_menu_empty">You have not written any quick replies yet. You write your own in Settings.</string>
+    <string name="quick_replies_manage">Write and edit quick replies</string>
+    <string name="quick_reply_add">Add reply</string>
+    <string name="quick_reply_new">New quick reply</string>
+    <string name="quick_reply_edit">Edit quick reply</string>
+    <string name="quick_reply_text">Reply text</string>
+    <string name="quick_reply_delete_title">Delete this quick reply?</string>
+    <string name="quick_reply_move_up">Move up</string>
+    <string name="quick_reply_move_down">Move down</string>
+    <string name="quick_reply_duplicate">You already have this reply.</string>
+    <string name="quick_reply_too_long">A quick reply can be at most %1$d characters.</string>
+    <string name="quick_reply_full">You can keep at most %1$d quick replies. Delete one first.</string>
     <string name="default_rule_contacts">Contacts always in Inbox</string>
     <string name="default_rule_contacts_hint">Messages from someone in your phone\'s contacts are never hidden automatically.</string>
     <string name="default_rule_mobile">Mobile numbers always in Inbox</string>
@@ -326,6 +419,10 @@
     <string name="trash_hint">These have been deleted from the phone and only remain in Asudeh. You can restore them as long as they\'re here.</string>
     <string name="trash_empty_state">You haven\'t deleted anything.</string>
     <string name="archive">Archive</string>
+    <string name="starred">Starred</string>
+    <string name="starred_empty">No starred messages yet. Choose “Star” from a message’s menu.</string>
+    <string name="star">Star</string>
+    <string name="unstar">Remove star</string>
     <string name="unarchive">Remove from archive</string>
     <string name="trash_restore">Restore</string>
     <string name="trash_not_restorable">Multimedia messages can\'t be restored; only their text is kept.</string>
@@ -353,6 +450,11 @@
     <string name="schedule_pick_day">Send day</string>
     <string name="schedule_pick_time">Send time</string>
     <string name="schedule_note">Until then, the text stays in Asudeh and isn\'t sent anywhere. If your phone is off, it\'ll be sent once you turn it back on.</string>
+    <string name="remind_me">Remind me</string>
+    <string name="remind_title">When should I remind you?</string>
+    <string name="remind_note">You’ll get a notification with this message’s text. If the phone is off, the reminder comes once it’s back on.</string>
+    <string name="remind_in_hour">In an hour, at %1$s</string>
+    <string name="notice_reminder_set">Reminder set</string>
     <string name="schedule_too_soon">That time has already passed.</string>
     <string name="scheduled_today">Will be sent today at %1$s</string>
     <string name="scheduled_tomorrow">Will be sent tomorrow at %1$s</string>
@@ -367,4 +469,55 @@
     <string name="crash_body">Send a report? The report contains no message text or phone numbers; you can see its full text below.</string>
     <string name="crash_send">Send report</string>
     <string name="crash_dismiss">No</string>
+    <string name="a11y_open_conversation">Open conversation</string>
+    <string name="a11y_select">Select</string>
+    <string name="a11y_message_options">Options</string>
+    <string name="a11y_thread_risk">Has a suspicious message</string>
+    <string name="rating_title">Is Asudeh working for you?</string>
+    <string name="rating_body">It has been setting ads aside for a few weeks. If you\'re happy with it, rate it on Bazaar. You won\'t see this card again.</string>
+    <string name="rating_rate">Rate it</string>
+    <string name="rating_not_now">No, thanks</string>
+    <string name="chip_copy_code">Copy code</string>
+    <string name="chip_copy_card">Copy card</string>
+    <string name="chip_copy_sheba">Copy IBAN</string>
+    <string name="chip_copy_phone">Copy number</string>
+    <string name="chip_call">Call</string>
+    <string name="sms_counter">%1$d/%2$d · %3$d SMS</string>
+    <string name="day_today">Today</string>
+    <string name="day_yesterday">Yesterday</string>
+    <string name="new_messages">New messages</string>
+    <string name="jump_to_bottom">Jump to bottom</string>
+    <string name="filter_all">All</string>
+    <string name="filter_personal">Personal</string>
+    <string name="filter_bank">Bank</string>
+    <string name="filter_otp">Codes</string>
+    <string name="filter_service">Services</string>
+    <string name="filter_empty">No conversations in this category.</string>
+    <!-- Bank transaction summary (ADR-0018) -->
+    <string name="bank_summary">Bank transaction summary</string>
+    <string name="bank_summary_settings_hint">Monthly deposits and withdrawals from bank SMS, on this phone only</string>
+    <string name="bank_summary_hint">This summary is built from your bank SMS on this phone each time you open it, and is never stored or sent anywhere. Only known formats of a few banks are read, so it may be incomplete and is not a bank statement. No message is changed by this screen.</string>
+    <string name="bank_summary_loading">Reading bank messages…</string>
+    <string name="bank_summary_empty">No transactions were recognized in your bank messages.</string>
+
+    <!-- Calm stats (ADR-0019) -->
+    <plurals name="calm_stats_promo">
+        <item quantity="one">%d ad hidden this month</item>
+        <item quantity="other">%d ads hidden this month</item>
+    </plurals>
+    <plurals name="calm_stats_scam">
+        <item quantity="one">%d suspicious message set aside this month</item>
+        <item quantity="other">%d suspicious messages set aside this month</item>
+    </plurals>
+    <string name="calm_stats_none">No ads hidden this month yet</string>
+    <string name="bank_deposits">Deposits: %1$s</string>
+    <string name="bank_withdrawals">Withdrawals: %1$s</string>
+    <string name="bank_deposit">Deposit: %1$s</string>
+    <string name="bank_withdrawal">Withdrawal: %1$s</string>
+    <string name="bank_balance">Balance: %1$s</string>
+    <string name="bank_amount_rials">%1$s rials</string>
+    <plurals name="bank_transaction_count">
+        <item quantity="one">%d transaction</item>
+        <item quantity="other">%d transactions</item>
+    </plurals>
 </resources>
