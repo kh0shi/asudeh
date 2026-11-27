@@ -810,42 +810,9 @@ private fun Composer(
         pending?.takeIf { it.threadId == state.threadId }?.let { PendingSendRow(it, model::cancelPendingSend) }
         val sendWithEnter = model.settings.collectAsState().value.sendWithEnter
         val canSend = enabled && !preparing && (draft.isNotBlank() || attachments.isNotEmpty())
+        val hasInlineActions = quickReplies.isNotEmpty() || mmsSending
+        val showInlineActions = hasInlineActions && field.text.isEmpty() && draft.isEmpty()
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // پیوست یعنی MMS؛ با خاموش بودن MMS این دکمه‌ها هم نیستند.
-            if (mmsSending) {
-                IconButton(
-                    onClick = {
-                        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                    },
-                    enabled = enabled && !preparing,
-                ) {
-                    Icon(Icons.Default.Add, stringResource(R.string.attach_image))
-                }
-                val attachFileLabel = stringResource(R.string.attach_file)
-                IconButton(
-                    onClick = { pickFile.launch("*/*") },
-                    enabled = enabled && !preparing,
-                ) {
-                    // آیکون اختصاصی «فایل» در بستهٔ core نیست؛ مثل «snippet_attachment»
-                    // از همان نویسهٔ گیره‌کاغذ استفاده می‌شود، نه بستهٔ سنگین آیکون‌های
-                    // گسترده (اصل ۷: حجم اپ).
-                    Text("📎", Modifier.semantics { contentDescription = attachFileLabel })
-                }
-            }
-            QuickReplyButton(
-                replies = quickReplies,
-                enabled = enabled,
-                onPick = { reply ->
-                    val at = if (placedCursor) fieldValue.selection else TextRange(draft.length)
-                    val inserted = QuickReplies.insert(draft, at.start, at.end, reply)
-                    field = TextFieldValue(inserted.text, TextRange(inserted.cursor))
-                    lastText = inserted.text
-                    placedCursor = true
-                    // فقط کادر پر می‌شود؛ فرستادن همچنان با دکمهٔ «ارسال» است.
-                    model.updateDraft(inserted.text)
-                },
-                onManage = { model.navigate(Destination.QuickReplyList) },
-            )
             OutlinedTextField(
                 value = fieldValue,
                 onValueChange = { next ->
@@ -869,6 +836,43 @@ private fun Composer(
                 keyboardActions = KeyboardActions(onSend = { if (canSend) model.send() }),
                 enabled = enabled,
                 placeholder = { Text(stringResource(R.string.compose_hint)) },
+                trailingIcon = if (showInlineActions) {
+                    {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(end = 4.dp),
+                        ) {
+                            if (quickReplies.isNotEmpty()) {
+                                QuickReplyButton(
+                                    replies = quickReplies,
+                                    enabled = enabled,
+                                    onPick = { reply ->
+                                        val at = if (placedCursor) fieldValue.selection else TextRange(draft.length)
+                                        val inserted = QuickReplies.insert(draft, at.start, at.end, reply)
+                                        field = TextFieldValue(inserted.text, TextRange(inserted.cursor))
+                                        lastText = inserted.text
+                                        placedCursor = true
+                                        // فقط کادر پر می‌شود؛ فرستادن همچنان با دکمهٔ «ارسال» است.
+                                        model.updateDraft(inserted.text)
+                                    },
+                                    onManage = { model.navigate(Destination.QuickReplyList) },
+                                )
+                            }
+                            // پیوست یعنی MMS؛ با خاموش بودن MMS این دکمه هم نیست.
+                            if (mmsSending) {
+                                AttachButton(
+                                    enabled = enabled && !preparing,
+                                    onPickImage = {
+                                        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                    },
+                                    onPickFile = { pickFile.launch("*/*") },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    null
+                },
                 // «۱۲۰/۱۳۴ · ۲ پیامک» (ROADMAP D2)؛ پیوست MMS است و تکه نمی‌شود.
                 supportingText = if (draft.isNotEmpty() && attachments.isEmpty()) {
                     { SmsCounter(draft) }
@@ -895,9 +899,51 @@ private fun Composer(
 }
 
 /**
- * دکمهٔ «پاسخ‌های آماده» کنار کادر نوشتن (ADR-0017). لمس یک پاسخ فقط آن را در
- * کادر می‌گذارد و هرگز چیزی نمی‌فرستد. فهرست خالی فقط یک جملهٔ کوتاه و پیوند
- * تنظیمات را نشان می‌دهد، بدون هیچ متن نمونه.
+ * دکمهٔ پیوست داخل کادر نوشتن (MMS). انتخاب بین تصویر/ویدیو یا فایل را
+ * با یک منوی ساده باز می‌کند و با اولین نویسهٔ متن پنهان می‌شود.
+ */
+@Composable
+private fun AttachButton(
+    enabled: Boolean,
+    onPickImage: () -> Unit,
+    onPickFile: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var open by remember { mutableStateOf(false) }
+    val attachFileLabel = stringResource(R.string.attach_file)
+    Box(modifier) {
+        IconButton(
+            onClick = { open = true },
+            enabled = enabled,
+            modifier = Modifier.size(40.dp),
+        ) {
+            Text("📎", Modifier.semantics { contentDescription = attachFileLabel })
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.attach_image)) },
+                leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                onClick = {
+                    open = false
+                    onPickImage()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.attach_file)) },
+                leadingIcon = { Text("📎") },
+                onClick = {
+                    open = false
+                    onPickFile()
+                },
+            )
+        }
+    }
+}
+
+/**
+ * دکمهٔ «پاسخ‌های آماده» داخل کادر نوشتن (ADR-0017). لمس یک پاسخ فقط آن را در
+ * کادر می‌گذارد و هرگز چیزی نمی‌فرستد. با اولین نویسهٔ متن یا در صورت خالی
+ * بودن فهرست پاسخ‌ها پنهان می‌شود.
  */
 @Composable
 private fun QuickReplyButton(
@@ -905,20 +951,19 @@ private fun QuickReplyButton(
     enabled: Boolean,
     onPick: (String) -> Unit,
     onManage: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    if (replies.isEmpty()) return
     var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }, enabled = enabled) {
+    Box(modifier) {
+        IconButton(
+            onClick = { open = true },
+            enabled = enabled,
+            modifier = Modifier.size(40.dp),
+        ) {
             Icon(Icons.AutoMirrored.Filled.List, stringResource(R.string.quick_replies))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            if (replies.isEmpty()) {
-                Text(
-                    stringResource(R.string.quick_replies_menu_empty),
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = QUICK_REPLY_MENU_WIDTH),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
             for (reply in replies) {
                 DropdownMenuItem(
                     text = {
@@ -935,7 +980,7 @@ private fun QuickReplyButton(
                     },
                 )
             }
-            if (replies.isNotEmpty()) HorizontalDivider()
+            HorizontalDivider()
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.quick_replies_manage)) },
                 onClick = {

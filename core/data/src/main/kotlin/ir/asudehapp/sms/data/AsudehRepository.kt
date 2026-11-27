@@ -486,10 +486,12 @@ class AsudehRepository(
     suspend fun reclassifyFrom(address: String) = withContext(Dispatchers.Default) {
         val userRules = currentUserRules()
         val normalized = Addresses.normalize(address)
-        for (message in dao.messagesFrom(normalized)) {
+        val messages = dao.messagesFrom(normalized)
+        val replied = messages.any { it.outgoing }
+        for (message in messages) {
             // گفتگوی گروهی هرگز پنهان نمی‌شود (D26)، حتی با `Block`.
             if (message.outgoing || message.isGroup || message.pendingDownload) continue
-            val input = MessageInput(message.address, message.body)
+            val input = MessageInput(message.address, message.body, hasReplied = replied)
             val verdict = classifier.classify(input)
             val placement = Router.route(verdict, input, userRules, Origin.LIVE)
             val target = when {
@@ -534,7 +536,9 @@ class AsudehRepository(
         val userRules = currentUserRules()
         var added = 0
         for (chunk in plan.missing.chunked(SYNC_CHUNK)) {
-            val entities = store.readByIds(chunk).map { sms -> sms.toEntity(userRules, origin) }
+            val provider = store.readByIds(chunk)
+            val replied = repliedAmong(provider.map { it.address to it.outgoing })
+            val entities = provider.map { sms -> sms.toEntity(userRules, origin, replied) }
             dao.insertMissing(entities)
             added += entities.size
             onProgress(SyncProgress(added, total))
@@ -548,6 +552,23 @@ class AsudehRepository(
         }
         reclassifyPending(userRules)
         added
+    }
+
+    /** آیا کاربر پیش‌تر به این سرشماره پیامک داده است («فرستندهٔ آشنا»). */
+    suspend fun hasRepliedTo(address: String): Boolean =
+        dao.repliedAmong(listOf(Addresses.normalize(address))).isNotEmpty()
+
+    /**
+     * سرشماره‌های (نرمال‌شده) یک دسته که کاربر به آن‌ها پیامک داده است: هم در
+     * ایندکس و هم در خود این دسته، چون در همگام‌سازی اول پیامک خروجی ممکن است
+     * هنوز ایندکس نشده باشد. هر عضو `(نشانی، خروجی؟)` است.
+     */
+    private suspend fun repliedAmong(batch: List<Pair<String, Boolean>>): Set<String> {
+        val replied = HashSet<String>()
+        val addresses = batch.map { Addresses.normalize(it.first) }.distinct()
+        for (part in addresses.chunked(SYNC_CHUNK)) replied += dao.repliedAmong(part)
+        for ((address, outgoing) in batch) if (outgoing) replied += Addresses.normalize(address)
+        return replied
     }
 
     /** مقایسهٔ ایندکس MMS با provider؛ اگر provider MMS خوانده نشد `null`. */
@@ -576,7 +597,9 @@ class AsudehRepository(
         val origin = if (plan.firstRun) Origin.SWEEP else sweepOrigin
         var added = 0
         for (chunk in plan.missing.chunked(SYNC_CHUNK)) {
-            val entities = mms.readByIds(chunk, members).map { it.toEntity(userRules, origin) }
+            val provider = mms.readByIds(chunk, members)
+            val replied = repliedAmong(provider.map { it.address to it.outgoing })
+            val entities = provider.map { it.toEntity(userRules, origin, replied) }
             dao.insertMissing(entities)
             added += entities.size
             onAdded(added)
@@ -588,13 +611,18 @@ class AsudehRepository(
         for (old in pending) {
             val now = refreshed[old.providerId] ?: continue
             if (now.pendingDownload) continue
-            dao.upsert(now.toEntity(userRules, Origin.EXTERNAL).copy(folder = old.folder, read = old.read))
+            val replied = repliedAmong(listOf(now.address to now.outgoing))
+            dao.upsert(now.toEntity(userRules, Origin.EXTERNAL, replied).copy(folder = old.folder, read = old.read))
         }
         return added
     }
 
-    private fun ProviderMms.toEntity(userRules: UserRules, origin: Origin): MessageEntity {
-        val input = MessageInput(address, body)
+    private fun ProviderMms.toEntity(
+        userRules: UserRules,
+        origin: Origin,
+        replied: Set<String> = emptySet(),
+    ): MessageEntity {
+        val input = MessageInput(address, body, hasReplied = Addresses.normalize(address) in replied)
         val group = recipients.size > 1
         // MMS گروهی و MMS بی‌متن طبقه‌بندی نمی‌شوند: گروه هرگز پنهان نمی‌شود (D26).
         val verdict = if (outgoing || group || body.isBlank()) null else classifier.classify(input)
@@ -735,9 +763,15 @@ class AsudehRepository(
      * می‌گیرد، چون کاربر احتمالاً آن را آنجا دیده است.
      */
     private suspend fun reclassifyPending(userRules: UserRules) {
-        for (message in dao.pendingClassify()) {
+        val pending = dao.pendingClassify()
+        val replied = repliedAmong(pending.map { it.address to it.outgoing })
+        for (message in pending) {
             if (message.outgoing || message.isGroup) continue
-            val input = MessageInput(message.address, message.body)
+            val input = MessageInput(
+                message.address,
+                message.body,
+                hasReplied = Addresses.normalize(message.address) in replied,
+            )
             val verdict = runCatching { classifier.classify(input) }.getOrNull() ?: continue
             val placement = Router.route(verdict, input, userRules, Origin.SWEEP)
             dao.upsert(
@@ -755,8 +789,12 @@ class AsudehRepository(
         }
     }
 
-    private fun ProviderSms.toEntity(userRules: UserRules, origin: Origin): MessageEntity {
-        val input = MessageInput(address, body)
+    private fun ProviderSms.toEntity(
+        userRules: UserRules,
+        origin: Origin,
+        replied: Set<String> = emptySet(),
+    ): MessageEntity {
+        val input = MessageInput(address, body, hasReplied = Addresses.normalize(address) in replied)
         val verdict = if (outgoing) null else classifier.classify(input)
         val placement = verdict?.let { Router.route(it, input, userRules, origin) }
         return MessageEntity(
@@ -995,7 +1033,7 @@ class AsudehRepository(
         if (row.outgoing) store.setSendResult(stored.providerId, SendStatus.SENT)
         if (row.read) store.markRead(listOf(MessageKey(row.kind, stored.providerId)), read = true)
 
-        val input = MessageInput(row.address, row.body)
+        val input = MessageInput(row.address, row.body, hasReplied = hasRepliedTo(row.address))
         val verdict = if (row.outgoing) null else runCatching { classifier.classify(input) }.getOrNull()
         dao.upsert(
             MessageEntity(

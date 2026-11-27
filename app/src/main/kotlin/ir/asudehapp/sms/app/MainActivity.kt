@@ -158,12 +158,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        ActiveConversation.set(model.openThreadId())
+        val openThread = model.openThreadId()
+        ActiveConversation.set(openThread)
+        if (openThread > 0L) {
+            model.onConversationResumed(openThread)
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        ActiveConversation.set(model.openThreadId())
+        val openThread = model.openThreadId()
+        ActiveConversation.set(openThread)
+        if (openThread > 0L) {
+            model.onConversationResumed(openThread)
+        }
         val wasDefault = defaultAppState
         defaultAppState = isDefaultSmsApp()
         // از تنظیمات گوشی پیش‌فرض شده، نه از دکمهٔ اپ.

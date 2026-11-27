@@ -88,7 +88,7 @@ data class ClassifiedMessage(
  * نمی‌شود که بتواند پیامک را دور بریزد، و هیچ خطایی در مرحله‌های بعد باعث
  * نمی‌شود پیامک گم شود (`SilentLoss` ممنوع است).
  */
-class ReceivePipeline(
+class ReceivePipeline @Suppress("LongParameterList") constructor(
     private val store: TelephonyStore,
     private val index: MessageIndex,
     private val notifier: Notifier,
@@ -96,6 +96,8 @@ class ReceivePipeline(
     private val classify: suspend (MessageInput) -> Verdict,
     /** آیا این سرشماره در مخاطب‌های گوشی هست (برای قفل ایمنی D31). */
     private val isKnownContact: suspend (String) -> Boolean = { false },
+    /** آیا کاربر پیش‌تر به این سرشماره پیامک داده است (فرستندهٔ آشنا، نه قفل D31). */
+    private val hasReplied: suspend (String) -> Boolean = { false },
     private val userRules: suspend () -> UserRules = { UserRules.EMPTY },
     private val classifyTimeoutMillis: Long = DEFAULT_CLASSIFY_TIMEOUT_MILLIS,
     private val onError: (String, Throwable) -> Unit = { _, _ -> },
@@ -133,6 +135,7 @@ class ReceivePipeline(
                         address = raw.address,
                         body = raw.body,
                         isKnownContact = isKnownContact(raw.address),
+                        hasReplied = hasReplied(raw.address),
                     )
                     val computed = classify(input)
                     val routed = Router.route(computed, input, userRules(), origin)

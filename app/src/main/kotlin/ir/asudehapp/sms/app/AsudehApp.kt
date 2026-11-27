@@ -31,12 +31,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import ir.asudehapp.sms.data.BackupException
@@ -110,6 +112,7 @@ import ir.asudehapp.sms.data.ThreadSummary
 import ir.asudehapp.sms.model.Folder
 import ir.asudehapp.sms.model.InboxFilter
 import ir.asudehapp.sms.model.PaneLayout
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -362,6 +365,9 @@ private fun NoConversationPane() {
 
 /** پهنای ستون فهرست در چیدمان دوستونی. */
 private val LIST_PANE_WIDTH = 360.dp
+
+/** حداقل کشیدن انگشت روی ردیف گفتگو تا بایگانی یا حذف شروع شود. */
+private val SWIPE_COMMIT_DISTANCE = 128.dp
 
 @Composable
 private fun destinationTitle(destination: Destination, conversation: ConversationUiState): String =
@@ -1467,20 +1473,30 @@ private fun ThreadRow(
         ThreadRowContent(model, thread, selected, selectionMode, onClick)
         return
     }
+    // پیش‌فرض Material فقط ۵۶dp است و فلینگ سریع از هر آستانه‌ای رد می‌شود؛
+    // موقع اسکرول عمودی، انحراف کوچک انگشت به کنار بایگانی یا پرسش حذف را باز
+    // می‌کرد. پس آستانه را بالا می‌بریم و فاصلهٔ واقعی را هنگام رها شدن هم می‌سنجیم.
+    val commitPx = with(LocalDensity.current) { SWIPE_COMMIT_DISTANCE.toPx() }
+    val stateHolder = remember { arrayOfNulls<SwipeToDismissBoxState>(1) }
     val dismissState = rememberSwipeToDismissBoxState(
+        positionalThreshold = { commitPx },
         confirmValueChange = { value ->
-            when (value) {
-                // کشیدن به راست: بایگانی؛ در خود بایگانی، خروج از بایگانی.
-                SwipeToDismissBoxValue.StartToEnd ->
-                    model.toggleArchivedWithNotice(thread.threadId, archived = !thread.archived)
-                SwipeToDismissBoxValue.EndToStart -> {
-                    if (isDefaultApp) model.requestDeleteThreads(setOf(thread.threadId), folder)
+            val dragged = runCatching { abs(stateHolder[0]!!.requireOffset()) }.getOrDefault(0f)
+            if (dragged >= commitPx) {
+                when (value) {
+                    // کشیدن به راست: بایگانی؛ در خود بایگانی، خروج از بایگانی.
+                    SwipeToDismissBoxValue.StartToEnd ->
+                        model.toggleArchivedWithNotice(thread.threadId, archived = !thread.archived)
+                    SwipeToDismissBoxValue.EndToStart -> {
+                        if (isDefaultApp) model.requestDeleteThreads(setOf(thread.threadId), folder)
+                    }
+                    SwipeToDismissBoxValue.Settled -> Unit
                 }
-                SwipeToDismissBoxValue.Settled -> Unit
             }
             false
         },
     )
+    stateHolder[0] = dismissState
     // لرزش وقتی کشیدن از آستانه می‌گذرد، نه وقتی انگشت برداشته می‌شود.
     val view = LocalView.current
     LaunchedEffect(dismissState.targetValue) {

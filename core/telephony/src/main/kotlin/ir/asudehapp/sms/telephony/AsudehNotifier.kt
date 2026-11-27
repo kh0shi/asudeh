@@ -121,7 +121,6 @@ class AsudehNotifier(
             else -> sender(raw.address)
         }
         val fullText = when {
-            category == Category.OTP -> context.getString(R.string.notify_otp_text)
             message.placement.showWarning -> context.getString(R.string.notify_suspect_text)
             raw.isMms && raw.body.isBlank() -> context.getString(
                 if (raw.hasImage) R.string.notify_mms_image else R.string.notify_mms_attachment,
@@ -170,16 +169,12 @@ class AsudehNotifier(
         }
 
         // «کپی رمز» فقط وقتی که معلوم باشد کدام عدد رمز است (D38).
+        // متن دکمه همیشه «کپی رمز» است تا رمز روی صفحهٔ قفل یا اعلان در دکمه فاش نشود.
         if (category == Category.OTP && !message.placement.showWarning) {
             OtpCode.extract(raw.body)?.let { code ->
                 builder.addAction(
                     0,
-                    // برچسب دکمه خودش رمز را نشان می‌داد؛ با «فقط نام» یا «هیچ» نه.
-                    if (shown == NotificationContent.FULL) {
-                        context.getString(R.string.action_copy_code, code)
-                    } else {
-                        context.getString(R.string.action_copy_code_hidden)
-                    },
+                    context.getString(R.string.action_copy_code_hidden),
                     actionIntent(NotificationActionReceiver.ACTION_COPY_CODE, id, message) {
                         putExtra(NotificationActionReceiver.EXTRA_CODE, code)
                     },
@@ -361,7 +356,11 @@ class AsudehNotifier(
 
     /** برداشتن اعلان یک گفتگو، وقتی کاربر آن را باز کرده یا از اعلان پاسخ داده است. */
     fun cancelThread(threadId: Long) {
-        runCatching { NotificationManagerCompat.from(context).cancel(threadNotificationId(threadId)) }
+        runCatching {
+            val nm = NotificationManagerCompat.from(context)
+            nm.cancel(threadNotificationId(threadId))
+            if (threadId != 0L) nm.cancel(threadNotificationId(0L))
+        }
     }
 
     private fun actionIntent(

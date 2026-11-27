@@ -31,7 +31,7 @@
     <string name="notify_mms_not_saved">A multimedia message arrived but couldn\'t be saved.</string>
 
     <!-- Notification actions (D41) -->
-    <string name="action_copy_code">Copy code %1$s</string>
+    <string name="action_copy_code">Copy code</string>
     <string name="action_reply">Reply</string>
     <string name="action_reply_hint">Message</string>
     <string name="action_mark_read">Mark as read</string>

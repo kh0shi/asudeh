@@ -27,25 +27,30 @@ class Classifier(private val rules: CompiledRulePack) {
         val senderKind = Addresses.kindOf(input.address)
         val links = LinkGuard.extract(input.body)
 
-        // فرستندهٔ شناخته‌شده: مخاطب ذخیره‌شده، یا سرشماره‌ای که رسمی بودنش را
-        // می‌شناسیم. لینکِ این‌ها به‌تنهایی هشدار نمی‌گیرد.
-        val trustedSender = input.isKnownContact || rules.isTrustedSender(address)
+        // فرستندهٔ آشنا: مخاطب ذخیره‌شده، یا شماره‌ای که کاربر خودش به آن پیامک
+        // داده است. «نهاد» با «فرستندهٔ آشنا» فرق دارد: دوستی که لینک بانک را
+        // فوروارد می‌کند جعل سرشماره نیست.
+        val familiarSender = input.isKnownContact || input.hasReplied
+
+        // لینکِ ناشناس در پیامکی که طعمهٔ کلاهبرداری هم دارد («برنده شدید»،
+        // «کلیک کنید») و از فرستندهٔ آشنا نیست، هشدار می‌گیرد؛ تنها لینکِ ناشناس نه.
+        val baited = !familiarSender && rules.scamBait.matches(text)
 
         // ۱. فیشینگ، فقط با شاهد ساختاری (اصل ۴). هیچ امتیاز احتمالی اینجا دخالت نمی‌کند.
-        phishing(text, address, senderKind, input.isKnownContact, links)?.let { return it }
+        phishing(text, address, senderKind, familiarSender, links)?.let { return it }
 
         // ۲. رمز یکبار مصرف: مستقل از هر چیز دیگری تشخیص داده می‌شود (ADR-0006).
-        //    لینک مشکوک در پیامک رمز یکبار یا بانکی هم هشدار می‌گیرد؛ این دقیقاً
+        //    لینکِ ناشناس در پیامک رمز یکبار یا بانکی هشدار می‌گیرد؛ این دقیقاً
         //    الگوی رایج پیامک جعلی بانکی است (`LinkGuard`، اصل ۵ استثنا). اینجا
-        //    «فرستندهٔ شناخته‌شده» هشدار را خاموش نمی‌کند: نام سرشماره در پیامک
-        //    جعل‌شدنی است و بانک واقعی هم در پیامک تراکنش لینک ناشناس نمی‌فرستد.
-        otp(text, links)?.let { return it.withRisk(links, trustedSender = false) }
+        //    فرستندهٔ آشنا هشدار را خاموش نمی‌کند: بانک واقعی در پیامک تراکنش
+        //    لینک ناشناس نمی‌فرستد.
+        otp(text, links)?.let { return it.withRisk(links, unknownLinkIsRisk = true) }
 
         // ۳. بانکی
-        bank(text, links)?.let { return it.withRisk(links, trustedSender = false) }
+        bank(text, links)?.let { return it.withRisk(links, unknownLinkIsRisk = true) }
 
         // ۴. تبلیغاتی
-        promo(text, address, senderKind)?.let { return it.withRisk(links, trustedSender) }
+        promo(text, address, senderKind)?.let { return it.withRisk(links, unknownLinkIsRisk = baited) }
 
         // ۵. خدماتی
         if (rules.service.matches(text)) {
@@ -54,7 +59,7 @@ class Classifier(private val rules: CompiledRulePack) {
                 confidence = Confidence.MEDIUM,
                 reason = Reason(ReasonCode.SERVICE_PATTERN, listOfNotNull(rules.service.firstHit(text))),
                 links = links,
-            ).withRisk(links, trustedSender)
+            ).withRisk(links, unknownLinkIsRisk = baited)
         }
 
         // ۶. پیامک از آدم واقعی
@@ -66,7 +71,7 @@ class Classifier(private val rules: CompiledRulePack) {
                     if (input.isKnownContact) ReasonCode.KNOWN_CONTACT else ReasonCode.PERSONAL_NUMBER,
                 ),
                 links = links,
-            ).withRisk(links, trustedSender)
+            ).withRisk(links, unknownLinkIsRisk = baited)
         }
 
         // ۷. در شک، نشان بده (اصل ۲).
@@ -75,62 +80,80 @@ class Classifier(private val rules: CompiledRulePack) {
             confidence = Confidence.LOW,
             reason = Reason(ReasonCode.NOT_SURE),
             links = links,
-        ).withRisk(links, trustedSender)
+        ).withRisk(links, unknownLinkIsRisk = baited)
     }
 
     private fun phishing(
         text: String,
         address: String,
         senderKind: SenderKind,
-        isKnownContact: Boolean,
+        isFamiliarSender: Boolean,
         links: List<DetectedLink>,
-    ): Verdict? {
-        for (brand in rules.brands) {
-            if (!brand.isMentionedIn(text)) continue
-
+    ): Verdict? = rules.brands
+        .asSequence()
+        .filter { it.isMentionedIn(text) }
+        .mapNotNull { brand ->
             // لینکی که خودش دامنهٔ رسمی همین نهاد است (مثلاً mymci.ir برای همراه
             // اول) جعل نیست، حتی اگر شبیه دامنهٔ رسمی دیگرِ همان نهاد باشد.
             val offBrandLinks = links.filterNot { brand.isOfficialHost(it.host) }
-
-            // جعل دامنه: پیامک از نهاد X حرف می‌زند و لینکی دارد که شبیه دامنهٔ
-            // رسمی X است ولی خودش نیست.
-            for (link in offBrandLinks) {
-                for (official in brand.domains) {
-                    if (LinkGuard.isLookalike(link.host, official)) {
-                        return phishVerdict(
-                            Evidence.DomainSpoof(brand.brand.name, link.displayHost, official),
-                            ReasonCode.DOMAIN_SPOOF,
-                            listOf(brand.brand.name, link.displayHost, official),
-                            links,
-                        )
-                    }
+            domainSpoof(brand, offBrandLinks, links)
+                ?: if (!isFamiliarSender && offBrandLinks.isNotEmpty()) {
+                    senderSpoof(brand, text, address, senderKind, links)
+                } else {
+                    null
                 }
-            }
+        }
+        .firstOrNull()
 
-            // جعل سرشماره: نهادی که سرشمارهٔ رسمی دارد، از یک خط شخصی پیامک
-            // با لینک غیررسمی نمی‌فرستد. دوستی که لینک رسمی بانک را فرستاده، یا
-            // مخاطب ذخیره‌شده، جعل نیست (D31).
-            //
-            // «نام نهاد + لینک غیررسمی» به‌تنهایی شاهد نیست: پیامک اپراتور از
-            // سرشماره‌های حرفی بی‌شمار می‌آید و فروشگاه هم می‌نویسد «به حساب
-            // بانک ... واریز کنید». پس دو شرط دیگر لازم است: نهاد پرخطر باشد
-            // (`sensitive`) و متن هم طعمهٔ کلاهبرداری داشته باشد.
-            if (offBrandLinks.isNotEmpty() && !isKnownContact &&
-                brand.isSensitive && rules.scamBait.matches(text) &&
-                (brand.senders.isNotEmpty() || brand.senderIds.isNotEmpty()) &&
-                !brand.isOfficialSender(address)
-            ) {
-                if (senderKind == SenderKind.MOBILE || senderKind == SenderKind.ALPHANUMERIC) {
-                    return phishVerdict(
-                        Evidence.SenderSpoof(brand.brand.name, address),
-                        ReasonCode.SENDER_SPOOF,
-                        listOf(brand.brand.name, address),
-                        links,
-                    )
-                }
+    /** جعل دامنه: پیامک از نهاد X حرف می‌زند و لینکی دارد که شبیه دامنهٔ رسمی X است ولی خودش نیست. */
+    private fun domainSpoof(
+        brand: CompiledBrand,
+        offBrandLinks: List<DetectedLink>,
+        links: List<DetectedLink>,
+    ): Verdict? {
+        for (link in offBrandLinks) {
+            val official = brand.domains.firstOrNull { LinkGuard.isLookalike(link.host, it) }
+            if (official != null) {
+                return phishVerdict(
+                    Evidence.DomainSpoof(brand.brand.name, link.displayHost, official),
+                    ReasonCode.DOMAIN_SPOOF,
+                    listOf(brand.brand.name, link.displayHost, official),
+                    links,
+                )
             }
         }
         return null
+    }
+
+    /**
+     * جعل سرشماره: نهادی که سرشمارهٔ رسمی دارد، از یک خط شخصی پیامک با لینک غیررسمی
+     * نمی‌فرستد. دوستی که لینک رسمی بانک را فرستاده، یا مخاطب ذخیره‌شده، جعل نیست (D31).
+     *
+     * «نام نهاد + لینک غیررسمی» به‌تنهایی شاهد نیست: پیامک اپراتور از سرشماره‌های حرفی
+     * بی‌شمار می‌آید و فروشگاه هم می‌نویسد «به حساب بانک ... واریز کنید». پس دو شرط دیگر
+     * لازم است: نهاد پرخطر باشد (`sensitive`) و متن هم طعمهٔ کلاهبرداری داشته باشد.
+     */
+    private fun senderSpoof(
+        brand: CompiledBrand,
+        text: String,
+        address: String,
+        senderKind: SenderKind,
+        links: List<DetectedLink>,
+    ): Verdict? {
+        if (!brand.isSensitive) return null
+        val hasOfficialSenders = brand.senders.isNotEmpty() || brand.senderIds.isNotEmpty()
+        val suspiciousSender = senderKind == SenderKind.MOBILE || senderKind == SenderKind.ALPHANUMERIC
+        val fromUnknownSender = hasOfficialSenders && suspiciousSender && !brand.isOfficialSender(address)
+        return if (fromUnknownSender && rules.scamBait.matches(text)) {
+            phishVerdict(
+                Evidence.SenderSpoof(brand.brand.name, address),
+                ReasonCode.SENDER_SPOOF,
+                listOf(brand.brand.name, address),
+                links,
+            )
+        } else {
+            null
+        }
     }
 
     private fun phishVerdict(
@@ -238,25 +261,33 @@ class Classifier(private val rules: CompiledRulePack) {
      * نشانهٔ مشکوک بدون `Evidence` (اصل ۴). پیامک در `Inbox` می‌ماند، ولی با
      * هشدار و بدون لینک فعال.
      *
-     * دو سنجه، و هر دو دربارهٔ خودِ لینک‌اند، نه دربارهٔ متن:
+     * لینکِ ناشناس به‌تنهایی نشانهٔ کلاهبرداری نیست: بیشتر لینک‌های پیامک
+     * (فروشگاه، دوست، سازمان) دامنه‌ای دارند که فهرست ما نمی‌شناسد. برای همین
+     * فقط دو حالت هشدار می‌گیرد، و در هر دو شاهد دربارهٔ خودِ لینک است:
      *
-     * ۱. لینکی که میزبانش را نمی‌شناسیم، از فرستنده‌ای که او را هم نمی‌شناسیم،
-     *    هشدار می‌گیرد. «شناختن» یعنی میزبان در [RulePack.knownHosts] یا از
-     *    دامنه‌های رسمی یک `Brand` است، و فرستنده مخاطب ذخیره‌شده یا سرشمارهٔ
-     *    شناخته‌شده است ([trustedSender]).
-     * ۲. لینکی که خودش را جعل کرده (punycode یا نویسهٔ شبیه‌هم) همیشه هشدار
+     * ۱. لینکی که خودش را جعل کرده (punycode یا نویسهٔ شبیه‌هم) همیشه هشدار
      *    می‌گیرد، حتی از مخاطب؛ چون شاید خود او هم فریب خورده باشد.
+     * ۲. لینکِ ناشناس همراه شاهد دوم ([unknownLinkIsRisk]): پیامک رمز یکبار یا
+     *    بانکی است، یا متن طعمهٔ کلاهبرداری دارد و فرستنده آشنا نیست.
+     *
+     * «شناختن» یعنی میزبان در [RulePack.knownHosts] یا از دامنه‌های رسمی یک
+     * `Brand` است. لینکِ ناشناس در پیامک دیگر فقط در برگهٔ لینک با دامنهٔ واقعی
+     * نشان داده می‌شود و پیش از باز شدن تأیید می‌خواهد.
      */
-    private fun Verdict.withRisk(links: List<DetectedLink>, trustedSender: Boolean): Verdict {
+    private fun Verdict.withRisk(links: List<DetectedLink>, unknownLinkIsRisk: Boolean): Verdict {
         if (risk) return this
         val unknownLinks = links.filterNot { rules.isKnownHost(it.host) }
         val disguised = unknownLinks.any { it.isPunycode || it.hasConfusableChars }
-        if (!disguised && (trustedSender || unknownLinks.isEmpty())) return this
-        return copy(
-            risk = true,
-            reason = Reason(ReasonCode.SUSPICIOUS_LINK, listOfNotNull(unknownLinks.firstOrNull()?.displayHost)),
-            links = links,
-        )
+        val risky = disguised || (unknownLinkIsRisk && unknownLinks.isNotEmpty())
+        return if (risky) {
+            copy(
+                risk = true,
+                reason = Reason(ReasonCode.SUSPICIOUS_LINK, listOfNotNull(unknownLinks.firstOrNull()?.displayHost)),
+                links = links,
+            )
+        } else {
+            this
+        }
     }
 
     private companion object {

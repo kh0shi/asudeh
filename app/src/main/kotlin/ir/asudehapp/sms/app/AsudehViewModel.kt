@@ -217,7 +217,7 @@ data class SettingsState(
     /** رنگ سراسری حباب، شمارهٔ `BubblePalette`؛ منفی یعنی رنگ پوسته (ROADMAP E8). */
     val bubbleColor: Int = -1,
     val mmsAutoDownload: Boolean = true,
-    val mmsSending: Boolean = true,
+    val mmsSending: Boolean = false,
     /** گزارش خوانده‌شدن MMS؛ پیش‌فرض خاموش (ADR-0009). */
     val mmsReadReports: Boolean = false,
     /** نام‌های `DefaultRule`ی که خاموش شده‌اند (ADR-0012). */
@@ -663,6 +663,8 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         } else if (top != target) {
             leaveConversation()
             replaceTop(target)
+        } else {
+            container.notifier.cancelThread(target.threadId)
         }
     }
 
@@ -803,11 +805,11 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
     private fun openConversation(target: Destination.Conversation) {
         // تا وقتی این گفتگو روی صفحه است، پیامک تازه‌اش اعلان نمی‌گیرد.
         ActiveConversation.set(target.threadId)
+        container.notifier.cancelThread(target.threadId)
         _unreadAtOpen.value = emptySet()
         viewModelScope.launch {
             val unread = MmsReadReports.markThreadRead(getApplication(), target.threadId, target.folder)
             _unreadAtOpen.value = unread.toSet()
-            container.notifier.cancelThread(target.threadId)
         }
         conversationJob?.cancel()
         _attachments.value = emptyList()
@@ -819,45 +821,99 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
         conversationJob = viewModelScope.launch {
             val savedDraft = repository.draft(target.threadId)
             if (savedDraft.isNotEmpty() && _draft.value.isEmpty()) _draft.value = savedDraft
-            val pinned = repository.isPinned(target.threadId)
-            val muted = repository.isMuted(target.threadId)
-            val archived = repository.isArchived(target.threadId)
-            val lastSim = repository.lastSendSim(target.threadId).takeIf { it >= 0 }
-            val bubbleColor = repository.bubbleColor(target.threadId)
-            val title = repository.threadTitle(target.threadId)
+            val meta = ThreadMeta(
+                pinned = repository.isPinned(target.threadId),
+                muted = repository.isMuted(target.threadId),
+                archived = repository.isArchived(target.threadId),
+                lastSim = repository.lastSendSim(target.threadId).takeIf { it >= 0 },
+                bubbleColor = repository.bubbleColor(target.threadId),
+                title = repository.threadTitle(target.threadId),
+            )
             repository.conversation(target.threadId).collect { messages ->
-                val last = messages.lastOrNull()
-                val participants = when {
-                    last == null -> target.recipients
-                    last.isGroup -> last.participants
-                    else -> listOf(messages.firstOrNull { !it.outgoing }?.address ?: last.address)
-                }
-                resolveNames(participants)
-                resolvePhotos(participants)
-                val lastIncoming = messages.lastOrNull { !it.outgoing }
-                val address = participants.firstOrNull().orEmpty()
-                val previous = _conversation.value
-                _conversation.value = ConversationUiState(
-                    threadId = target.threadId,
-                    folder = target.folder,
-                    participants = participants,
-                    messages = messages,
-                    isMixedSender = address.isNotBlank() && participants.size == 1 && repository.isMixedSender(address),
-                    isAdLine = participants.size == 1 && repository.isAdLine(address),
-                    pinned = if (previous.threadId == target.threadId) previous.pinned || pinned else pinned,
-                    muted = if (previous.threadId == target.threadId) previous.muted else muted,
-                    archived = if (previous.threadId == target.threadId) previous.archived else archived,
-                    bubbleColor = if (previous.threadId == target.threadId) previous.bubbleColor else bubbleColor,
-                    title = if (previous.threadId == target.threadId) previous.title else title,
-                    subscriptionId = previous.subscriptionId.takeIf { it >= 0 && previous.threadId == target.threadId }
-                        ?: lastSim
-                        ?: lastIncoming?.subId
-                        ?: last?.subId
-                        ?: -1,
-                )
+                applyConversationMessages(target, messages, meta)
             }
         }
     }
+
+    private suspend fun applyConversationMessages(
+        target: Destination.Conversation,
+        messages: List<MessageEntity>,
+        meta: ThreadMeta,
+    ) {
+        val participants = resolveParticipants(target, messages)
+        resolveNames(participants)
+        resolvePhotos(participants)
+        _conversation.value = buildConversationState(target, messages, meta, participants)
+        if (messages.any { !it.read && !it.outgoing }) {
+            container.notifier.cancelThread(target.threadId)
+            viewModelScope.launch {
+                MmsReadReports.markThreadRead(getApplication(), target.threadId, target.folder)
+            }
+        }
+    }
+
+    private fun resolveParticipants(
+        target: Destination.Conversation,
+        messages: List<MessageEntity>,
+    ): List<String> {
+        val last = messages.lastOrNull()
+        return when {
+            last == null -> target.recipients
+            last.isGroup -> last.participants
+            else -> listOf(messages.firstOrNull { !it.outgoing }?.address ?: last.address)
+        }
+    }
+
+    private suspend fun buildConversationState(
+        target: Destination.Conversation,
+        messages: List<MessageEntity>,
+        meta: ThreadMeta,
+        participants: List<String>,
+    ): ConversationUiState {
+        val last = messages.lastOrNull()
+        val lastIncoming = messages.lastOrNull { !it.outgoing }
+        val address = participants.firstOrNull().orEmpty()
+        val previous = _conversation.value
+        val sameThread = previous.threadId == target.threadId
+        val activeMeta = if (sameThread) {
+            meta.copy(
+                pinned = previous.pinned || meta.pinned,
+                muted = previous.muted,
+                archived = previous.archived,
+                bubbleColor = previous.bubbleColor,
+                title = previous.title,
+            )
+        } else {
+            meta
+        }
+        return ConversationUiState(
+            threadId = target.threadId,
+            folder = target.folder,
+            participants = participants,
+            messages = messages,
+            isMixedSender = address.isNotBlank() && participants.size == 1 && repository.isMixedSender(address),
+            isAdLine = participants.size == 1 && repository.isAdLine(address),
+            pinned = activeMeta.pinned,
+            muted = activeMeta.muted,
+            archived = activeMeta.archived,
+            bubbleColor = activeMeta.bubbleColor,
+            title = activeMeta.title,
+            subscriptionId = previous.subscriptionId.takeIf { it >= 0 && sameThread }
+                ?: meta.lastSim
+                ?: lastIncoming?.subId
+                ?: last?.subId
+                ?: -1,
+        )
+    }
+
+    private data class ThreadMeta(
+        val pinned: Boolean,
+        val muted: Boolean,
+        val archived: Boolean,
+        val lastSim: Int?,
+        val bubbleColor: Int,
+        val title: String,
+    )
 
     /** پیش‌نویس گفتگو، وقتی کاربر از آن بیرون می‌رود (D53). */
     private fun leaveConversation() {
@@ -1058,6 +1114,7 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun markRead(threadId: Long, folder: Folder) {
+        container.notifier.cancelThread(threadId)
         viewModelScope.launch { MmsReadReports.markThreadRead(getApplication(), threadId, folder) }
     }
 
@@ -1803,6 +1860,17 @@ class AsudehViewModel(application: Application) : AndroidViewModel(application) 
     /** گفتگوی بازِ همین لحظه؛ صفر یعنی هیچ‌کدام (`ActiveConversation`). */
     fun openThreadId(): Long =
         if (_stack.value.last() is Destination.Conversation) _conversation.value.threadId else 0L
+
+    /** وقتی Activity با یک گفتگوی از پیش بازشده دوباره به پیش‌زمینه می‌آید. */
+    fun onConversationResumed(threadId: Long) {
+        if (threadId <= 0L) return
+        container.notifier.cancelThread(threadId)
+        val current = _stack.value.lastOrNull()
+        val folder = (current as? Destination.Conversation)?.folder ?: Folder.INBOX
+        viewModelScope.launch {
+            MmsReadReports.markThreadRead(getApplication(), threadId, folder)
+        }
+    }
 
     override fun onCleared() {
         ActiveConversation.clear()

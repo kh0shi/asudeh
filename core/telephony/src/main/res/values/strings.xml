@@ -31,7 +31,7 @@
     <string name="notify_mms_not_saved">پیام چندرسانه‌ای رسید ولی ثبت نشد.</string>
 
     <!-- دکمه‌های اعلان (D41) -->
-    <string name="action_copy_code">کپی رمز %1$s</string>
+    <string name="action_copy_code">کپی رمز</string>
     <string name="action_reply">پاسخ</string>
     <string name="action_reply_hint">پیامک</string>
     <string name="action_mark_read">خوانده شد</string>

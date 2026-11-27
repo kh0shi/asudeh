@@ -58,6 +58,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
             notifier = host.notifier,
             classify = { input -> host.classify(input) },
             isKnownContact = { address -> Contacts.isKnown(context, address) },
+            hasReplied = { address -> repository.hasRepliedTo(address) },
             userRules = { repository.currentUserRules() },
             onError = { stage, error -> Log.w(TAG, "مرحلهٔ $stage شکست خورد", error) },
         )

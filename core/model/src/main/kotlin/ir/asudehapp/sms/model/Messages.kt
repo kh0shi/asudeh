@@ -8,6 +8,11 @@ data class MessageInput(
     val body: String,
     /** فرستنده در مخاطب‌های گوشی هست. برای قفل ایمنی D31 استفاده می‌شود. */
     val isKnownContact: Boolean = false,
+    /**
+     * کاربر پیش‌تر به همین شماره پیامک داده است. فقط «فرستندهٔ آشنا» را می‌رساند و
+     * جای پیامک را عوض نمی‌کند (برخلاف [isKnownContact] که قفل D31 دارد).
+     */
+    val hasReplied: Boolean = false,
 )
 
 /**

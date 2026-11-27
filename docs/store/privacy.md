@@ -1,10 +1,9 @@
 # سیاست حریم خصوصی آسوده
 
-> **پیش‌نویس (ROADMAP A4).** پیش از انتشار، صاحب پروژه آن را می‌خواند، نشانی تماس را
-> کامل می‌کند و در یک نشانی عمومی می‌گذارد (⚑ U4). هر جمله باید با کد یا یک تصمیم
-> مستند بخواند؛ منبع هر بند در پرانتز آمده است.
+> متن زیر با کد و تصمیم‌های مستند پروژه تطبیق داده شده است (ROADMAP A4 / U4) و پس از
+> انتشار عمومی در نشانی زیر در دسترس قرار می‌گیرد. منبع هر بند در پرانتز آمده است.
 
-آخرین به‌روزرسانی: [تاریخ انتشار]
+آخرین به‌روزرسانی: ۶ آذر ۱۴۰۵ (۱۴۰۵/۰۹/۰۶)
 
 ## خلاصه
 
@@ -80,16 +79,16 @@
 
 ## تماس
 
-[نشانی ایمیل یا صفحهٔ تماس، پیش از انتشار]
+ایمیل پشتیبانی: `khoshmehr0@gmail.com`
 
 ---
 
 # Asudeh privacy policy
 
-> **Draft (ROADMAP A4).** Before release the owner reviews it, fills in the contact
-> address and publishes it at a public URL (⚑ U4).
+> Aligned with the codebase and documented ADRs (ROADMAP A4 / U4), ready to be
+> published at a public URL.
 
-Last updated: [release date]
+Last updated: November 27, 2026
 
 ## Summary
 
@@ -166,4 +165,4 @@ change. (Manifesto, principle 6)
 
 ## Contact
 
-[Email address or contact page, before release]
+Support email: `khoshmehr0@gmail.com`

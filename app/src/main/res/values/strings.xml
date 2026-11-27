@@ -271,11 +271,11 @@
     <string name="settings_delivery">گزارش تحویل</string>
     <string name="settings_delivery_hint">وقتی پیامک به گیرنده رسید، «تحویل شد» نشان داده شود.</string>
     <!-- پیام چندرسانه‌ای؛ خاموش کردنشان هیچ پیامی را گم نمی‌کند. -->
-    <string name="settings_mms">پیام چندرسانه‌ای</string>
+    <string name="settings_mms">پیام چندرسانه‌ای (MMS)</string>
+    <string name="settings_mms_sending">ارسال پیام چندرسانه‌ای و پیوست (MMS)</string>
+    <string name="settings_mms_sending_hint">پیوست تصویر، فایل و گفتگوی گروهی با MMS فرستاده می‌شوند و ممکن است در اپراتورها هزینه داشته باشند.</string>
     <string name="settings_mms_auto">دریافت خودکار</string>
     <string name="settings_mms_auto_hint">پیام چندرسانه‌ای به‌محض رسیدن اعلانش دریافت شود. خاموش که باشد، در گفتگو با دکمهٔ «دریافت» می‌ماند و گم نمی‌شود.</string>
-    <string name="settings_mms_sending">فرستادن پیوست و پیام گروهی</string>
-    <string name="settings_mms_sending_hint">پیوست تصویر و گفتگوی گروهی با MMS فرستاده می‌شوند و ممکن است هزینهٔ بیشتری داشته باشند.</string>
     <string name="settings_mms_read_reports">گزارش خوانده‌شدن</string>
     <string name="settings_mms_read_reports_hint">اگر فرستندهٔ پیام چندرسانه‌ای خواسته باشد، وقتی آن را می‌خوانید به او خبر داده شود.</string>
     <string name="mms_sending_off">فرستادن پیام چندرسانه‌ای در تنظیمات خاموش است، پس این پیام گروهی فرستاده نمی‌شود.</string>

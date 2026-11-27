@@ -237,17 +237,39 @@ class ClassifierTest {
     }
 
     @Test
-    fun `a shortened link from an unknown ad line is still suspect`() {
+    fun `a shortened link alone from an unknown ad line is not suspect`() {
+        // لینکِ ناشناس بدون طعمه یا رمز/بانک نشانهٔ کلاهبرداری نیست؛ فقط در
+        // برگهٔ لینک با دامنهٔ واقعی نشان داده می‌شود.
         val verdict = classify("50001234", "تخفیف ویژه! خرید از b2n.ir/abc")
+        assertFalse(verdict.risk)
+    }
+
+    @Test
+    fun `an unknown link alone from an unknown sender is not suspect`() {
+        val verdict = classify("6655", "جزئیات سفارش شما: hgtrade-shop.ir/o/44")
+        assertFalse(verdict.risk)
+    }
+
+    @Test
+    fun `an unknown link with scam bait from an unknown sender is suspect`() {
+        val verdict = classify("6655", "برنده شدید! برای دریافت جایزه وارد hgtrade-shop.ir/o/44 شوید")
         assertTrue(verdict.risk)
     }
 
     @Test
-    fun `any unknown link from an unknown sender is suspect`() {
-        // نه کوتاه‌کننده است، نه طعمه‌ای در متن هست: همین که نه فرستنده را
-        // می‌شناسیم و نه میزبان را، برای هشدار بس است.
-        val verdict = classify("6655", "جزئیات سفارش شما: hgtrade-shop.ir/o/44")
-        assertTrue(verdict.risk)
+    fun `scam bait with an unknown link from a number the user replied to is not suspect`() {
+        val input = MessageInput(
+            "09121234567",
+            "برنده شدیم! کلیک کنید hgtrade-shop.ir/o/44",
+            hasReplied = true,
+        )
+        assertFalse(Classifier().classify(input).risk)
+    }
+
+    @Test
+    fun `a disguised link is suspect even from a number the user replied to`() {
+        val input = MessageInput("09121234567", "ببین xn--bmi-rmb.ir/login", hasReplied = true)
+        assertTrue(Classifier().classify(input).risk)
     }
 
     @Test

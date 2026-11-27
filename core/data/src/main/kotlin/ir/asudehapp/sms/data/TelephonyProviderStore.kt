@@ -22,20 +22,24 @@ import kotlinx.coroutines.withContext
 class TelephonyProviderStore(private val context: Context) : TelephonyStore {
 
     override suspend fun saveIncoming(raw: RawSms): StoredMessage = withContext(Dispatchers.IO) {
+        val senderAddress = raw.address.ifBlank { UNKNOWN_SENDER }
+        val threadId = runCatching { threadIdFor(senderAddress) }.getOrDefault(0L)
         val values = ContentValues().apply {
-            put(Telephony.Sms.ADDRESS, raw.address.ifBlank { UNKNOWN_SENDER })
+            put(Telephony.Sms.ADDRESS, senderAddress)
             put(Telephony.Sms.BODY, raw.body)
             put(Telephony.Sms.DATE, raw.receivedAt)
             put(Telephony.Sms.DATE_SENT, raw.sentAt)
             put(Telephony.Sms.READ, 0)
             put(Telephony.Sms.SEEN, 0)
             put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
+            if (threadId > 0) put(Telephony.Sms.THREAD_ID, threadId)
             if (raw.subscriptionId >= 0) put(Telephony.Sms.SUBSCRIPTION_ID, raw.subscriptionId)
         }
         val uri = context.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, values)
             ?: error("نوشتن پیامک در Telephony Provider ناموفق بود")
         val providerId = ContentUris.parseId(uri)
-        StoredMessage(providerId = providerId, threadId = threadIdOf(providerId))
+        val resolvedThreadId = threadId.takeIf { it > 0 } ?: threadIdOf(providerId)
+        StoredMessage(providerId = providerId, threadId = resolvedThreadId)
     }
 
     /**
@@ -48,20 +52,24 @@ class TelephonyProviderStore(private val context: Context) : TelephonyStore {
         subscriptionId: Int,
         now: Long,
     ): StoredMessage = withContext(Dispatchers.IO) {
+        val targetAddress = address.ifBlank { UNKNOWN_SENDER }
+        val threadId = runCatching { threadIdFor(targetAddress) }.getOrDefault(0L)
         val values = ContentValues().apply {
-            put(Telephony.Sms.ADDRESS, address)
+            put(Telephony.Sms.ADDRESS, targetAddress)
             put(Telephony.Sms.BODY, body)
             put(Telephony.Sms.DATE, now)
             put(Telephony.Sms.DATE_SENT, now)
             put(Telephony.Sms.READ, 1)
             put(Telephony.Sms.SEEN, 1)
             put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
+            if (threadId > 0) put(Telephony.Sms.THREAD_ID, threadId)
             if (subscriptionId >= 0) put(Telephony.Sms.SUBSCRIPTION_ID, subscriptionId)
         }
         val uri = context.contentResolver.insert(Telephony.Sms.Outbox.CONTENT_URI, values)
             ?: error("نوشتن پیامک ارسالی در Telephony Provider ناموفق بود")
         val providerId = ContentUris.parseId(uri)
-        StoredMessage(providerId = providerId, threadId = threadIdOf(providerId))
+        val resolvedThreadId = threadId.takeIf { it > 0 } ?: threadIdOf(providerId)
+        StoredMessage(providerId = providerId, threadId = resolvedThreadId)
     }
 
     /** ثبت نتیجهٔ ارسال: `SENT`، `FAILED` یا دوباره `OUTBOX` برای «دوباره بفرست». */

@@ -446,6 +446,13 @@ interface MessageDao {
     @Query("DELETE FROM message WHERE kind = :kind AND providerId IN (:providerIds)")
     suspend fun deleteAll(kind: String, providerIds: List<Long>)
 
+    /**
+     * کدام یک از این سرشماره‌ها پیامک خروجی دارند، یعنی کاربر خودش به آن‌ها
+     * پیامک داده است. «فرستندهٔ آشنا» از همین می‌آید. هر بار حداکثر ۹۹۹ مقدار.
+     */
+    @Query("SELECT DISTINCT normalizedAddress FROM message WHERE outgoing = 1 AND normalizedAddress IN (:addresses)")
+    suspend fun repliedAmong(addresses: List<String>): List<String>
+
     @Query("SELECT * FROM message WHERE normalizedAddress = :normalizedAddress")
     suspend fun messagesFrom(normalizedAddress: String): List<MessageEntity>
 

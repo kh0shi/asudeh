@@ -139,7 +139,7 @@ class AsudehSettings(context: Context) {
 
     /** فرستادن پیوست و پیام گروهی (MMS). خاموش که باشد، فقط پیامک ساده فرستاده می‌شود. */
     var mmsSending: Boolean
-        get() = prefs.getBoolean(KEY_MMS_SENDING, true)
+        get() = prefs.getBoolean(KEY_MMS_SENDING, false)
         set(value) = prefs.edit().putBoolean(KEY_MMS_SENDING, value).apply()
 
     /** قاعده‌های پیش‌فرضی که کاربر خاموش کرده است؛ نام‌های `DefaultRule` (ADR-0012). */

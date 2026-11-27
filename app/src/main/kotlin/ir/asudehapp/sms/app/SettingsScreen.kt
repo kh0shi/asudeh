@@ -160,16 +160,16 @@ fun SettingsScreen(model: AsudehViewModel, isDefaultApp: Boolean) {
         // فرستادن را خاموش می‌کنند، پس هیچ پیامی گم نمی‌شود.
         Section(stringResource(R.string.settings_mms))
         Toggle(
-            stringResource(R.string.settings_mms_auto),
-            stringResource(R.string.settings_mms_auto_hint),
-            settings.mmsAutoDownload,
-            model::setMmsAutoDownload,
-        )
-        Toggle(
             stringResource(R.string.settings_mms_sending),
             stringResource(R.string.settings_mms_sending_hint),
             settings.mmsSending,
             model::setMmsSending,
+        )
+        Toggle(
+            stringResource(R.string.settings_mms_auto),
+            stringResource(R.string.settings_mms_auto_hint),
+            settings.mmsAutoDownload,
+            model::setMmsAutoDownload,
         )
         Toggle(
             stringResource(R.string.settings_mms_read_reports),
